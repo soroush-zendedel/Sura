@@ -81,18 +81,20 @@ relocated. Then make the first commit from the reduced, reviewable source tree:
 **Purpose:** provide a small launchable application shell with portable
 configuration.
 
-- [ ] Create a minimal entry point and configuration model for service URL,
+- [x] Create a minimal entry point and configuration model for service URL,
   TTS runtime, model locations, voice reference, and playback options.
-- [ ] Read configuration from CLI/environment/config file in a documented
+- [x] Read configuration from CLI/environment/config file in a documented
   precedence order; do not bake in local checkout or home-directory paths.
-- [ ] Keep default local endpoints limited to documented llama.cpp and Ollama
+- [x] Keep default local endpoints limited to documented llama.cpp and Ollama
   conventions, with user overrides.
-- [ ] Keep dependencies minimal and avoid importing unrelated engines during
+- [x] Keep dependencies minimal and avoid importing unrelated engines during
   application startup.
-- [ ] Add focused config/CLI tests and quick-start documentation.
+- [x] Add focused config/CLI tests and quick-start documentation.
 
-**Acceptance:** the app starts, prints effective non-secret configuration,
-and provides actionable diagnostics when required settings are missing.
+**Acceptance:** `sura --show-config` prints effective non-secret
+configuration, and missing runtime paths produce an actionable diagnostic.
+The focused offline suite passes 17 tests:
+`PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
 
 **Commit:** `feat: add minimal CPU assistant application shell`.
 

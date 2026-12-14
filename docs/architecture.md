@@ -24,6 +24,16 @@ configuration for the Qwen talker/codec GGUFs and a user-selected reference
 voice. Local development symlinks are not runtime configuration and must not
 be required by a clean checkout.
 
+## Configuration
+
+`src/voice_assistant/config.py` merges built-in defaults, an optional TOML
+file, environment variables, and command-line overrides in that order. A
+config file is selected with `--config` or `SURA_CONFIG`; there is no implicit
+machine-specific config path. Relative model and voice paths in TOML are
+resolved against the config file's directory. The only supported TTS runtime
+is `qwen-cpu`. `sura --show-config` prints effective non-secret settings
+without initializing the models and redacts the reference transcript.
+
 ## Implementation constraints
 
 - CPU execution only; no CUDA, Vulkan, or GPU backend selection.

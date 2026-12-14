@@ -20,22 +20,47 @@ supports the platform/CPU requirements documented by its wheel.
 
 ## Configure and run
 
-Set paths to the Qwen talker and codec GGUFs and your own reference WAV. The
-app checks llama.cpp at `127.0.0.1:8080` and Ollama at `127.0.0.1:11434`; it
-uses a responding server and its available model. Set `LLM_BASE_URL` to use a
-custom endpoint. No local paths are embedded in the code.
+Set paths to the Qwen talker and codec GGUFs and your own reference WAV. Sura
+checks llama.cpp at `127.0.0.1:8080` and Ollama at `127.0.0.1:11434`; it uses
+a responding server and its available model. No local paths are embedded in
+the code.
 
 ```bash
-export QWEN_TALKER_GGUF=/path/to/qwen-talker.gguf
-export QWEN_CODEC_GGUF=/path/to/qwen-codec.gguf
-export VOICE_REFERENCE_WAV=/path/to/your-voice.wav
-export VOICE_REFERENCE_TEXT='Exact words spoken in the recording.'
-sura "Tell me a short story."
+cat > sura.toml <<'EOF'
+[llm]
+# Optional. Omit to discover llama.cpp on :8080, then Ollama on :11434.
+# base_url = "http://127.0.0.1:8080"
+# model = "your-model-name"
+
+[tts]
+runtime = "qwen-cpu"
+talker_gguf = "/path/to/qwen-talker.gguf"
+codec_gguf = "/path/to/qwen-codec.gguf"
+voice_reference_wav = "/path/to/your-voice.wav"
+# Optional; use the exact words spoken in the reference recording.
+# voice_reference_text = "Words spoken in the recording."
+language = "english"
+cpu_threads = 0
+
+[audio]
+# Optional output device index. Omit to use the system default.
+# device_index = 0
+EOF
+
+sura --config sura.toml --show-config
+sura --config sura.toml "Tell me a short story."
 ```
 
-`VOICE_REFERENCE_TEXT` is optional. Accurate text enables Qwen's reference-text
-cloning mode. Adjust `QWEN_CPU_THREADS` for your CPU. Use `--help` for all
-options.
+Configuration precedence is command-line options, environment variables, the
+selected TOML file, then built-in defaults. Set `SURA_CONFIG` to select a TOML
+file without `--config`. `sura --show-config` prints effective settings
+without starting the models; it redacts the reference transcript. Available
+environment variables include `LLM_BASE_URL`, `LLM_MODEL`,
+`QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
+`VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, `QWEN_CPU_THREADS`, and
+`AUDIO_DEVICE_INDEX`. Relative paths in TOML are resolved from that TOML
+file's directory; environment and CLI paths are resolved from the working
+directory. Use `sura --help` for CLI overrides.
 
 ## Project layout
 

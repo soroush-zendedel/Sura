@@ -84,12 +84,16 @@ def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180) -> Iterat
 
 
 class AudioOutput:
+    def __init__(self, *, device_index: int | None = None):
+        self._device_index = device_index
+
     def __enter__(self):
         import pyaudio
 
         self._audio = pyaudio.PyAudio()
         self._stream = self._audio.open(
             format=pyaudio.paInt16, channels=1, rate=SAMPLE_RATE, output=True,
+            output_device_index=self._device_index,
         )
         return self
 
