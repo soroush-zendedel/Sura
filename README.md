@@ -9,8 +9,8 @@ bundle or start either server, models, voice recordings, or native binaries.
 Use Python 3.11 or 3.12 and install the CPU-only dependencies:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+python -m venv venv
+source venv/bin/activate
 python -m pip install -e .
 ```
 
