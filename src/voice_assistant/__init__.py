@@ -1,4 +1,4 @@
-"""Small CPU-only local LLM to Qwen GGUF voice assistant."""
+"""Sura: real-time local LLM speech using CPU Qwen GGUF TTS."""
 
 from ._version import __version__
 

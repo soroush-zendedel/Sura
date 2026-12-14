@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "Sura"
 version = "0.1.0"
-description = "A minimal CPU-only local LLM to Qwen GGUF voice assistant"
+description = "Real-time local LLM speech with CPU Qwen GGUF TTS"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = { file = "LICENSE" }

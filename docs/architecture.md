@@ -1,4 +1,4 @@
-# Minimal CPU voice assistant architecture
+# Sura architecture
 
 ## Runtime shape
 
@@ -76,8 +76,31 @@ remain simple enough to reproduce in Go.
 
 ## Service discovery
 
-At startup, probe configured local endpoints for llama.cpp and Ollama with
-short timeouts. Use their conventional local ports as discovery candidates;
-allow explicit endpoint overrides. Do not infer model paths from symlinks or
-hardcode a developer's home directory. If no compatible service responds,
-report which endpoints were checked and how to configure another endpoint.
+At startup, Sura probes llama.cpp's OpenAI-compatible `/v1/models` on
+`127.0.0.1:8080`, then Ollama's `/api/tags` on `127.0.0.1:11434`. Discovery
+requests use a 1.5 second timeout. `llm.base_url` or `LLM_BASE_URL` selects a
+custom service. Set `llm.provider` or `LLM_PROVIDER` to `llama.cpp` or
+`ollama` when a custom URL or port is ambiguous; otherwise Sura detects Ollama
+from its conventional port or `/api/` endpoint and defaults to the
+OpenAI-compatible protocol. Model names are discovered from each service or
+overridden with `llm.model` / `LLM_MODEL`.
+
+Responses use OpenAI-compatible Server-Sent Events at
+`/v1/chat/completions` for llama.cpp and newline-delimited JSON at `/api/chat`
+for Ollama. Both become ordered text chunks. Malformed events, server errors,
+and unavailable services include the endpoint and provider in the diagnostic.
+Closing the speech consumer cancels the HTTP stream and closes its response.
+Sura never launches or manages either server.
+
+Example llama.cpp server command:
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080
+```
+
+Example Ollama setup:
+
+```bash
+ollama serve
+ollama pull your-model-name
+```

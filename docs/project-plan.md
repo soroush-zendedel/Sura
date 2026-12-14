@@ -1,8 +1,8 @@
-# CPU voice assistant: phased plan
+# Sura: phased implementation plan
 
 ## Goal
 
-Build a minimal, GitHub-ready CPU voice assistant in Python that can later be
+Build Sura as a minimal, GitHub-ready CPU voice assistant in Python that can later be
 rewritten in Go. It discovers or checks a local `llama.cpp` or Ollama server,
 streams LLM text, and sends that text to CPU Qwen TTS using GGML/GGUF model
 workflows. The application must not depend on this checkout's symlinks or
@@ -103,18 +103,21 @@ The focused offline suite passes 17 tests:
 **Purpose:** connect to an already-running local LLM service without managing
 or embedding its server binary.
 
-- [ ] Probe configured llama.cpp and Ollama API endpoints at startup using
+- [x] Probe configured llama.cpp and Ollama API endpoints at startup using
   short timeouts and clear service-specific diagnostics.
-- [ ] Support streamed response parsing and normalize text chunks behind a
+- [x] Support streamed response parsing and normalize text chunks behind a
   small provider interface.
-- [ ] Handle unavailable services, malformed events, end-of-stream, and
+- [x] Handle unavailable services, malformed events, end-of-stream, and
   cancellation without hanging.
-- [ ] Add mock-based tests that do not require a live model or network access.
-- [ ] Document supported endpoint shapes, default ports, overrides, and a
+- [x] Add mock-based tests that do not require a live model or network access.
+- [x] Document supported endpoint shapes, default ports, overrides, and a
   sample server launch command.
 
-**Acceptance:** mock streams from both supported APIs produce the same ordered
-text chunks; absent servers fail quickly with a useful message.
+**Acceptance:** mock streams from both supported APIs produce ordered text
+chunks; absent servers fail quickly with endpoint-specific diagnostics. The
+focused offline suite passes 24 tests:
+`PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
+`sura --help` displays the Sura command and Phase 2 provider option.
 
 **Commit:** `feat: stream local llama.cpp and Ollama responses`.
 

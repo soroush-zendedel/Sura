@@ -1,8 +1,8 @@
-# Sura — CPU Voice Assistant
+# Sura — Real-Time LLM Speech
 
-A small local voice assistant that streams text from a running llama.cpp or
-Ollama server into CPU Qwen TTS. Both models use GGUF files. The app does not
-bundle or start either server, models, voice recordings, or native binaries.
+Sura turns a local LLM response into speech as the text arrives. It connects to
+llama.cpp or Ollama and sends the stream to CPU Qwen TTS. The LLM and Qwen
+models use GGUF files. Sura does not bundle or start a server or model.
 
 ## Install
 
@@ -29,6 +29,7 @@ the code.
 cat > sura.toml <<'EOF'
 [llm]
 # Optional. Omit to discover llama.cpp on :8080, then Ollama on :11434.
+# provider = "auto" # or "llama.cpp" / "ollama" for custom ports
 # base_url = "http://127.0.0.1:8080"
 # model = "your-model-name"
 
@@ -55,12 +56,33 @@ Configuration precedence is command-line options, environment variables, the
 selected TOML file, then built-in defaults. Set `SURA_CONFIG` to select a TOML
 file without `--config`. `sura --show-config` prints effective settings
 without starting the models; it redacts the reference transcript. Available
-environment variables include `LLM_BASE_URL`, `LLM_MODEL`,
+environment variables include `LLM_BASE_URL`, `LLM_MODEL`, `LLM_PROVIDER`,
 `QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
 `VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, `QWEN_CPU_THREADS`, and
 `AUDIO_DEVICE_INDEX`. Relative paths in TOML are resolved from that TOML
 file's directory; environment and CLI paths are resolved from the working
-directory. Use `sura --help` for CLI overrides.
+directory. Set `llm.provider = "ollama"` (or `--llm-provider ollama`) when an
+Ollama server uses a non-default port. Use `sura --help` for CLI overrides.
+
+## Local LLM servers
+
+Sura checks llama.cpp's OpenAI-compatible `/v1/models` endpoint on port 8080,
+then Ollama's `/api/tags` endpoint on port 11434. To use a non-default endpoint,
+set `llm.base_url`; set `llm.provider` when the provider cannot be inferred
+from the URL. Sura never starts or manages the server.
+
+For example, start a llama.cpp server in another terminal:
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080
+```
+
+Or start Ollama and make a model available:
+
+```bash
+ollama serve
+ollama pull your-model-name
+```
 
 ## Project layout
 
@@ -73,8 +95,7 @@ docs/                       architecture, plan, inventory, and release notes
 ```
 
 The Python package lives under `src/voice_assistant/`, distinct from the
-repository root. Install the project before running `python -m voice_assistant`
-from the checkout.
+repository root. Install the project, then use the `sura` command.
 
 ## Local emotion samples
 

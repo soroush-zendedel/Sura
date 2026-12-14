@@ -17,6 +17,7 @@ class ConfigError(ValueError):
 class AppConfig:
     llm_base_url: str | None = None
     llm_model: str | None = None
+    llm_provider: str = "auto"
     tts_runtime: str = "qwen-cpu"
     talker_gguf: Path | None = None
     codec_gguf: Path | None = None
@@ -38,6 +39,7 @@ class AppConfig:
 _FIELDS = {
     "llm_base_url": ("llm", "base_url", "LLM_BASE_URL", str, None),
     "llm_model": ("llm", "model", "LLM_MODEL", str, None),
+    "llm_provider": ("llm", "provider", "LLM_PROVIDER", str, "auto"),
     "tts_runtime": ("tts", "runtime", "SURA_TTS_RUNTIME", str, "qwen-cpu"),
     "talker_gguf": ("tts", "talker_gguf", "QWEN_TALKER_GGUF", Path, None),
     "codec_gguf": ("tts", "codec_gguf", "QWEN_CODEC_GGUF", Path, None),
@@ -112,6 +114,8 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
 
 
 def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -> None:
+    if config.llm_provider not in ("auto", "llama.cpp", "ollama"):
+        raise ConfigError("llm.provider must be 'auto', 'llama.cpp', or 'ollama'")
     if config.tts_runtime != "qwen-cpu":
         raise ConfigError("tts.runtime must be 'qwen-cpu'; Sura supports the CPU Qwen GGUF runtime only")
     if config.cpu_threads < 0:

@@ -30,7 +30,7 @@ development environments.
 ## Verification
 
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v` passed twelve
-offline tests. `PYTHONPATH=src venv/bin/python -m voice_assistant --help`
-completed successfully. A local CPU smoke generated audio using configured
+offline tests. `sura --help` completed successfully. A local CPU smoke
+generated audio using configured
 GGUF files and the private reference recording; it did not use paths embedded
 in the application.

@@ -1,4 +1,4 @@
-"""Command-line local LLM to CPU Qwen voice assistant."""
+"""Sura command line for real-time local LLM speech."""
 
 from __future__ import annotations
 
@@ -10,40 +10,60 @@ from pathlib import Path
 from typing import Iterator
 
 from .config import ConfigError, load_config, validate_config
-from .llm import discover
+from .llm import CancellationToken, LLMError, discover
 from .speech import AudioOutput, QwenSpeech, sentence_fragments
 
 
-def concurrent_chunks(client, prompt: str) -> Iterator[str]:
+def concurrent_chunks(client, prompt: str,
+                      cancellation: CancellationToken | None = None) -> Iterator[str]:
     """Read the LLM while synthesis consumes earlier sentence fragments."""
     chunks: queue.Queue[object] = queue.Queue(maxsize=16)
     finished = object()
+    cancellation = cancellation or CancellationToken()
+
+    def offer(item: object) -> bool:
+        while not cancellation.cancelled:
+            try:
+                chunks.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def produce() -> None:
         try:
-            for chunk in client.stream(prompt):
-                chunks.put(chunk)
+            for chunk in client.stream(prompt, cancellation):
+                if not offer(chunk):
+                    return
         except Exception as exc:
-            chunks.put(exc)
+            offer(exc)
         finally:
-            chunks.put(finished)
+            offer(finished)
 
-    threading.Thread(target=produce, name="llm-stream", daemon=True).start()
-    while True:
-        item = chunks.get()
-        if item is finished:
-            return
-        if isinstance(item, Exception):
-            raise item
-        yield str(item)
+    producer = threading.Thread(target=produce, name="sura-llm-stream", daemon=True)
+    producer.start()
+    try:
+        while True:
+            item = chunks.get()
+            if item is finished:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield str(item)
+    finally:
+        cancellation.cancel()
+        producer.join(timeout=1.0)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Sura: stream a local LLM response to CPU Qwen TTS")
+    parser = argparse.ArgumentParser(
+        description="Sura: real-time speech from local LLMs using CPU Qwen TTS"
+    )
     parser.add_argument("prompt", nargs="?", default="Say hello in one short sentence.")
     parser.add_argument("--config", type=Path, help="optional TOML configuration file (or SURA_CONFIG)")
     parser.add_argument("--llm-base-url")
     parser.add_argument("--llm-model")
+    parser.add_argument("--llm-provider", choices=("auto", "llama.cpp", "ollama"))
     parser.add_argument("--tts-runtime", choices=("qwen-cpu",))
     parser.add_argument("--talker", type=Path)
     parser.add_argument("--codec", type=Path)
@@ -59,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     overrides = {
         "llm_base_url": args.llm_base_url,
         "llm_model": args.llm_model,
+        "llm_provider": args.llm_provider,
         "tts_runtime": args.tts_runtime,
         "talker_gguf": args.talker,
         "codec_gguf": args.codec,
@@ -77,19 +98,24 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         parser.error(str(exc))
 
-    client = discover(config.llm_base_url, config.llm_model)
-    print(f"Using {client.provider} at {client.base_url} (model: {client.model})")
+    try:
+        client = discover(config.llm_base_url, config.llm_model, config.llm_provider)
+    except LLMError as exc:
+        parser.error(str(exc))
+    print(f"Sura connected to {client.provider} at {client.base_url} (model: {client.model})")
     tts = QwenSpeech(config.talker_gguf, config.codec_gguf, config.voice_reference_wav,
                      reference_text=config.voice_reference_text, language=config.language,
                      cpu_threads=config.cpu_threads)
+    cancellation = CancellationToken()
     try:
         with AudioOutput(device_index=config.audio_device_index) as output:
-            text_chunks = concurrent_chunks(client, args.prompt)
+            text_chunks = concurrent_chunks(client, args.prompt, cancellation)
             for sentence in sentence_fragments(text_chunks):
                 print(sentence, flush=True)
                 for frame in tts.stream(sentence):
                     output.play(frame)
     finally:
+        cancellation.cancel()
         tts.close()
     return 0
 
