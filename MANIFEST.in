@@ -1,0 +1,14 @@
+include README.md
+include LICENSE
+include NOTICE
+include LICENSING_ADDENDUM.md
+include requirements.txt
+recursive-include src/voice_assistant *.py
+recursive-include docs *.md
+prune tests
+prune models
+prune reference-audio
+prune llama.cpp
+prune venv
+prune test-assets/voices/emotions
+global-exclude *.gguf *.wav *.spk *.rvq *.py[cod]

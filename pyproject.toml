@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Sura"
+version = "0.1.0"
+description = "A minimal CPU-only local LLM to Qwen GGUF voice assistant"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = { file = "LICENSE" }
+dependencies = [
+    "numpy>=1.26,<3",
+    "soundfile>=0.13.1",
+    "PyAudio>=0.2.14",
+    "realtimetts-qwen-native-cpu==0.4.2",
+]
+
+[project.scripts]
+sura = "voice_assistant.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["voice_assistant*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
