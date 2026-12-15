@@ -33,6 +33,15 @@ this as a general-purpose TTS library.
 - Keep LLM adapters optional and isolated from the WebSocket TTS service.
   Bare-prompt CLI mode requires an explicit provider, URL, and model from
   TOML, environment, or command-line options.
+- Keep CLI behavior explicit: bare `sura "prompt"` uses the configured LLM;
+  `sura say "text"` sends supplied text directly to TTS; no arguments starts
+  the WebSocket server. One-shot commands write WAV output in the current
+  directory unless `--output` is supplied.
+- The packaged narrator prompt and emotion catalog guide LLM wording. The
+  current native Qwen adapter does not pass emotion instructions into audio
+  synthesis. Do not describe catalog entries as audible emotion controls
+  unless the selected CPU GGUF model and native runtime have been verified to
+  support them. Keep accent/dialect profiles distinct from emotions.
 - Keep dependencies, startup settings, and runtime structure minimal. Avoid
   Python framework coupling where a small standard-library interface suffices.
 
@@ -59,8 +68,10 @@ The authoritative checklist, expected deliverables, and acceptance criteria
 for each phase are in [`docs/project-plan.md`](docs/project-plan.md). Work one
 phase at a time. Complete its checklist, run focused verification once, and
 update the phase documentation with the resulting commands, configuration,
-and known limits. The user creates commits; leave completed phase changes
-reviewable and do not stage or commit them.
+and known limits. Phase 3 is the next planned phase: real CPU Qwen GGUF
+verification, WebSocket streaming/stop behavior, CLI paths, and an accurate
+record of supported runtime features. The user creates commits; leave
+completed phase changes reviewable and do not stage or commit them.
 
 Each phase must leave a usable, understandable state. Prefer moving excluded
 assets or obsolete source into a documented quarantine/recovery location
@@ -73,3 +84,12 @@ Before each phase, inspect `git status` and preserve existing user changes.
 Keep the release contract above for any later Python package publication; a
 GitHub source/release-asset workflow does not authorize bypassing that
 contract for PyPI publication.
+
+## Verification state
+
+The Phase 2 offline suite passed 17 tests before the configured LLM CLI
+adapter and packaged narrator/emotion resources were added. Those later
+changes have not yet been covered by a test run. Phase 3 should run the
+relevant offline suite once, then perform and document the local CPU runtime
+smoke. Do not claim real LLM, Qwen emotion control, or end-to-end runtime
+support from mocked protocol checks alone.

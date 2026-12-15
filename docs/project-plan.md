@@ -19,8 +19,9 @@ user's voice; `tests/` is reserved for test code.
 
 ## Working rules
 
-- Complete phases in order and make one commit per completed phase.
-- At each phase boundary, review `git status` and stage only that phase's files.
+- Complete phases in order and leave each phase's work reviewable.
+- The user creates commits. Do not stage or commit files; report suggested
+  commit messages only when asked.
 - Do not commit the current untracked baseline wholesale. Do not include
   private voice recordings, model weights, local virtual environments,
   symlinks, binaries, build products, or caches in source commits.
@@ -35,14 +36,14 @@ user's voice; `tests/` is reserved for test code.
   and small. Document interfaces in plain terms so a future Go port can
   reproduce them without inheriting Python framework choices.
 
-## Phase 0 — inventory and initial source reduction
+## Phase 0 — inventory and initial source reduction (complete)
 
 **Purpose:** establish what exists, preserve the assets that matter, and reduce
 the oversized general-purpose project before making the first project commit.
 
 - [x] Inspect Git status, linked worktrees, file sizes, symlink targets, and
   package/import structure.
-- [x] Classify project files and assets as required for the CPU/GGUF assistant,
+- [x] Classify project files and assets as required for Sura's CPU/GGUF TTS,
   useful local fixture, optional future release asset, private/local asset, or
   unrelated project material.
 - [x] Remove or relocate unrelated engines, model formats, GPU/Vulkan backends,
@@ -61,8 +62,8 @@ the oversized general-purpose project before making the first project commit.
 - [x] Confirm that the reduced project and packaging rules exclude user audio,
   emotion fixtures, models, symlinks, environments, and generated binaries.
 
-**Deliverables:** a reduced source tree containing only the current app entry
-point, the minimum code needed to continue building the CPU/GGUF workflow,
+**Deliverables:** a reduced source tree containing only the current Sura entry
+point, the minimum code needed to build the CPU/GGUF TTS workflow,
 focused tests/docs, and updated ignore/package rules. Also create
 `docs/architecture.md` and `docs/source-inventory.md`; the latter records what
 was removed or relocated and where preserved local/release assets live.
@@ -72,10 +73,8 @@ command runs; a local CPU Qwen GGUF smoke emitted audio from the user's
 reference WAV; source/dependency scans found no Torch, ONNX Runtime, CUDA,
 Vulkan, or tensor backend imports/configuration in the application package.
 
-**Initial commit gate:** do not make any commit until this phase is complete
-and the unwanted large/general-purpose project material is removed or
-relocated. Then make the first commit from the reduced, reviewable source tree:
-`refactor: reduce project to CPU GGUF voice assistant baseline`.
+**Historical initial-commit gate:** this cleanup had to be complete before the
+first project commit. The gate is complete. The user owns all commits.
 
 ## Phase 1 — minimal Python application and configuration
 
@@ -97,13 +96,12 @@ configuration, and missing runtime paths produce an actionable diagnostic.
 The focused offline suite passes 17 tests:
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
 
-**Commit:** `feat: add minimal CPU assistant application shell`.
+## Phase 2 — text-to-audio service, CLI, and turn control
 
-## Phase 2 — inbound text streaming service and turn control
-
-**Purpose:** make Sura wait for text pushed by an external LLM client and
-return audio over a duplex connection. Sura owns the speech stream and turn
-lifecycle only.
+**Purpose:** make the WebSocket service wait for text pushed by an external
+LLM client and return audio over a duplex connection. The CLI may also send
+prompts to explicitly configured providers; Sura does not discover LLM
+servers.
 
 - [x] Define a WebSocket protocol with start, text, end, stop, and turn IDs.
 - [x] Accept complete text in one request and optionally save its audio as a
@@ -119,48 +117,60 @@ lifecycle only.
   unique turn ID after acknowledging that no old audio will follow.
 - [x] Serialize native TTS access and return a clear busy response to other
   clients rather than loading duplicate model instances.
-- [x] Remove LLM endpoint discovery and generation from Sura.
+- [x] Remove automatic LLM endpoint discovery. The WebSocket service remains
+  text-in/audio-out; optional CLI adapters use only explicitly configured
+  llama.cpp or Ollama endpoints.
+- [x] Add a packaged spoken-language narrator prompt and separate emotion
+  catalog, with stable IDs and future TTS instruction hints.
 - [x] Add mocked protocol, idle, stop, and restart tests; document client use.
 
 **Acceptance:** a WebSocket client can stream text or submit a complete
 sentence, receive ordered PCM frames, optionally save a WAV, stop a turn, and
-start a fresh turn without a live LLM or model. Direct CLI synthesis and
-configured LLM prompt mode are also available. The focused offline suite passed
-17 tests before the CLI LLM adapter was added:
+start a fresh turn without a live LLM or model. `sura say` performs direct
+one-shot synthesis; a bare prompt uses only an explicitly configured LLM;
+no arguments starts the WebSocket server. The focused offline suite passed 17
+tests before the CLI LLM adapter and packaged prompt/catalog were added:
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
-The protocol handler is covered with a mocked WebSocket. The available local
-environment does not have the declared `websockets` dependency, so binding a
-real socket and live CPU inference are verified in Phase 3 after installation.
+The protocol handler is covered with a mocked WebSocket. The latest CLI and
+prompt/catalog changes are not yet covered by a test run. Live socket binding,
+LLM-provider streaming, and CPU inference remain Phase 3 verification work.
 
-**Commit:** `feat: add Sura WebSocket text-to-audio service`.
+## Phase 3 — CPU Qwen GGUF runtime and end-to-end streaming
 
-## Phase 3 — CPU Qwen GGUF inference and stop latency
+**Purpose:** verify Sura's real CPU Qwen runtime, configured voice, service
+streaming, optional CLI LLM adapters, and stop behavior. This is the next
+phase. Keep automatic LLM discovery out of scope.
 
-**Purpose:** verify and tune Sura's streaming server against the native CPU
-Qwen runtime and configured voice.
-
-- [ ] Use the Qwen CPU native GGUF runtime only; reject or omit GPU/Vulkan
-  execution paths from the application.
+- [ ] Confirm the installed native runtime reports CPU-only operation and
+  accepts the configured GGUF model pair; keep GPU/Vulkan execution out.
 - [ ] Load model and voice paths only from configuration, never from project
   symlinks or developer-specific paths.
-- [ ] Stream incoming text through sentence/chunk handling into Qwen and
-  return PCM frames over the WebSocket.
+- [ ] Verify `sura say TEXT` and `sura say file.txt` generate valid WAV files
+  using the configured voice and CPU runtime.
+- [ ] Verify a WebSocket client can stream partial text into Qwen, receive
+  ordered PCM frames, and use stop to cancel the active turn.
+- [ ] Verify configured llama.cpp and Ollama CLI adapters stream response
+  text into sentence handling and Qwen without probing endpoint ports.
 - [ ] Support the user's `reference-audio` locally for voice cloning tests;
   keep voice setup replaceable for later recordings and emotions.
 - [ ] Tune and document CPU thread, quantization, buffering, and voice cloning
   settings as configuration rather than hidden defaults.
-- [ ] Add focused tests with mocked client/TTS boundaries and a documented local
-  smoke procedure for actual audio.
+- [ ] Run the focused offline suite once for current changes, including mocked
+  configured-LLM stream and prompt-resource boundaries.
 - [ ] Install the declared server dependency and verify a real WebSocket client
-  can connect, stream text, receive PCM, and send stop.
-- [ ] Measure stop behavior during native inference and record the runtime's
-  frame-boundary cancellation limit.
+  can connect, stream text, receive PCM, and stop a turn.
+- [ ] Measure startup, first-audio, and stop latency; record native
+  frame-boundary cancellation limits and the exact local smoke commands.
+- [ ] Document which Qwen model types and native CPU builds accept emotion
+  instructions. The current catalog guides LLM wording only; do not mark
+  audible emotion control complete without runtime evidence.
 
-**Acceptance:** text begins synthesis before the client finishes sending,
-stop prevents further frames from the cancelled turn, CPU-only mode is
-verifiable, and missing model/reference assets fail with explicit guidance.
-
-**Commit:** `feat: stream incoming text through CPU Qwen TTS`.
+**Acceptance:** configured GGUF/reference assets produce valid CPU audio;
+streaming text begins synthesis before the client finishes sending; stop
+prevents further frames after its acknowledgement; configured CLI LLM text
+flows into TTS; and missing assets/endpoints fail with actionable guidance.
+Record verified model-specific emotion limitations instead of implying that
+the emotion catalog controls audio.
 
 ## Phase 4 — source and dependency reduction
 
@@ -183,8 +193,6 @@ complete in Phase 0.
 **Acceptance:** a clean source checkout contains no user voice, model weights,
 local binaries, or emotion recordings; the focused CPU workflow remains usable.
 
-**Commit:** `refactor: trim project to CPU GGUF voice assistant`.
-
 ## Phase 5 — GitHub-ready release layout
 
 **Purpose:** make source and optional audio assets easy to review and release.
@@ -202,8 +210,6 @@ local binaries, or emotion recordings; the focused CPU workflow remains usable.
 **Acceptance:** source and optional voice archive are distinct, inspectable
 artifacts; publishing the voice archive is opt-in. Do not publish a release
 without the user's authorization.
-
-**Commit:** `build: prepare minimal GitHub release artifacts`.
 
 ## Phase 6 — Go migration preparation (optional, after Python baseline)
 
