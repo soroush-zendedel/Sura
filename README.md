@@ -39,12 +39,15 @@ sura
 Environment variables can be set by the OS or shell before Sura is installed
 or launched. Supported names include `SURA_HOST`, `SURA_PORT`,
 `QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
-`VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, and `QWEN_CPU_THREADS`. Relative
-paths in TOML are resolved from that file's directory; environment and CLI
+`VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, `QWEN_CPU_THREADS`,
+`QWEN_CPU_CODEC_THREADS`, and `QWEN_CPU_STREAM_FRAMES`. Relative paths in TOML
+are resolved from that file's directory; environment and CLI
 paths are resolved from the working directory. If required model or voice
-paths are still missing in an interactive terminal, Sura asks for them.
-`sura setup` collects the paths and saves them to `./sura.toml`. The setup
-command does not bundle model files. `sura --show-config` prints effective
+paths are still missing in an interactive terminal, Sura asks for them once
+and saves the completed settings to `./sura.toml` (or to the path selected by
+`--config` or `SURA_CONFIG`). Later commands reuse those saved paths.
+Alternatively, `sura setup` collects the paths and saves them before the first
+run. The setup command does not bundle model files. `sura --show-config` prints effective
 settings without loading models and redacts the reference transcript.
 
 ## Command-line synthesis
@@ -62,6 +65,13 @@ sura say story.txt --output story.wav
 sura "Explain what Docker is"
 sura --output docker-explanation.wav "Explain what Docker is"
 ```
+
+One-shot commands play generated audio through `ffplay` when it is installed,
+and save the same audio as a WAV in the current directory. LLM text appears as
+it streams; complete sentences are spoken in order with a short pause between
+them. Use `--no-play` to save a WAV without playback. At the end, Sura prints
+the saved path and audio duration. Native Qwen diagnostics are hidden during
+normal CLI use so they do not interleave with the streamed text.
 
 The commands use the same environment variables and TOML settings as the
 server. Direct `say` mode loads only the Qwen CPU runtime. Prompt mode also

@@ -20,5 +20,6 @@ __pycache__/
 # Local configuration and generated audio
 .env
 /sura.toml
+/logs/
 /test_outputs/
 /sura-*.wav

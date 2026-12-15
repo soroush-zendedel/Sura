@@ -20,8 +20,10 @@ voice_reference_wav = "/path/to/your-reference-voice.wav"
 voice_reference_text = ""
 # Language used for synthesis, for example "english".
 language = "english"
-# Zero lets the CPU runtime choose; set a positive number to limit CPU threads.
-cpu_threads = 0
+# CPU execution settings that keep streamed audio chunks flowing smoothly.
+cpu_threads = 6
+cpu_codec_threads = 6
+cpu_stream_frames = 4
 
 # Optional LLM-backed command mode: `sura "Explain what Docker is"`.
 # No provider discovery is performed; configure the exact server and model.

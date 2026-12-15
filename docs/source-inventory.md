@@ -34,4 +34,6 @@ not bundle model weights, voice recordings, an LLM, or development environments.
 Phase 0's focused suite passed twelve offline tests. The local CPU smoke
 generated audio using configured GGUF files and the private reference
 recording; it did not use paths embedded in the application. Current
-middleware protocol checks are recorded in the Phase 2 checklist.
+middleware protocol checks are recorded in the Phase 2 checklist. Phase 3 CPU
+runtime observations and outstanding live-network/audio-output checks are
+recorded in [`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md).

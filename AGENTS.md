@@ -87,9 +87,14 @@ contract for PyPI publication.
 
 ## Verification state
 
-The Phase 2 offline suite passed 17 tests before the configured LLM CLI
-adapter and packaged narrator/emotion resources were added. Those later
-changes have not yet been covered by a test run. Phase 3 should run the
-relevant offline suite once, then perform and document the local CPU runtime
-smoke. Do not claim real LLM, Qwen emotion control, or end-to-end runtime
-support from mocked protocol checks alone.
+Phase 3's focused offline suite passes 21 tests. A real CPU Qwen direct-speech
+smoke and native cancellation through the mocked WebSocket boundary are
+recorded in `docs/phase-3-runtime-smoke.md`. The user's terminal log confirms a
+live llama.cpp prompt streamed text into Qwen and generated WAV audio. The CLI
+now plays frames through optional `ffplay`, suppresses native diagnostic output,
+and saves a WAV; the playback handoff generated a valid WAV here, but this
+runner has no `/dev/snd` and cannot verify audible output. Real WebSocket
+binding remains unverified because `websockets` is absent, package-index DNS is
+unavailable, and loopback binds are denied. The current Base GGUF runtime
+reports no instruction channel; the emotion catalog does not establish audible
+emotion control. Do not claim these blocked capabilities as verified.

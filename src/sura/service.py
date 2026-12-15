@@ -417,6 +417,8 @@ def run_server(config) -> None:
         reference_text=config.voice_reference_text,
         language=config.language,
         cpu_threads=config.cpu_threads,
+        cpu_codec_threads=config.cpu_codec_threads,
+        cpu_stream_frames=config.cpu_stream_frames,
     )
     try:
         asyncio.run(serve(config.host, config.port, speech, websocket_serve))

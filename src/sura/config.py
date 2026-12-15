@@ -22,7 +22,9 @@ class AppConfig:
     voice_reference_wav: Path | None = None
     voice_reference_text: str = ""
     language: str = "english"
-    cpu_threads: int = 0
+    cpu_threads: int = 6
+    cpu_codec_threads: int = 6
+    cpu_stream_frames: int = 4
     llm_provider: str | None = None
     llm_base_url: str | None = None
     llm_model: str | None = None
@@ -47,7 +49,9 @@ _FIELDS = {
     "voice_reference_wav": ("tts", "voice_reference_wav", "VOICE_REFERENCE_WAV", Path, None),
     "voice_reference_text": ("tts", "voice_reference_text", "VOICE_REFERENCE_TEXT", str, ""),
     "language": ("tts", "language", "VOICE_LANGUAGE", str, "english"),
-    "cpu_threads": ("tts", "cpu_threads", "QWEN_CPU_THREADS", int, 0),
+    "cpu_threads": ("tts", "cpu_threads", "QWEN_CPU_THREADS", int, 6),
+    "cpu_codec_threads": ("tts", "cpu_codec_threads", "QWEN_CPU_CODEC_THREADS", int, 6),
+    "cpu_stream_frames": ("tts", "cpu_stream_frames", "QWEN_CPU_STREAM_FRAMES", int, 4),
     "llm_provider": ("llm", "provider", "SURA_LLM_PROVIDER", str, None),
     "llm_base_url": ("llm", "base_url", "SURA_LLM_URL", str, None),
     "llm_model": ("llm", "model", "SURA_LLM_MODEL", str, None),
@@ -122,6 +126,10 @@ def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -
         raise ConfigError("server.port must be between 1 and 65535")
     if config.cpu_threads < 0:
         raise ConfigError("tts.cpu_threads must be zero (automatic) or a positive integer")
+    if config.cpu_codec_threads < 0:
+        raise ConfigError("tts.cpu_codec_threads must be zero (automatic) or a positive integer")
+    if config.cpu_stream_frames < 0:
+        raise ConfigError("tts.cpu_stream_frames must be zero (automatic) or a positive integer")
     if config.llm_provider not in (None, "llama_cpp", "ollama"):
         raise ConfigError("llm.provider must be 'llama_cpp' or 'ollama'")
     if require_runtime_paths:

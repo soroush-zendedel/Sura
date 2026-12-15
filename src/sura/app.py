@@ -29,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
         arguments = arguments[1:]
 
     parser = argparse.ArgumentParser(
+        prog="sura",
         description=("Run Sura's WebSocket TTS server; ask a configured LLM and speak its "
                      "response; or use 'sura say TEXT' for direct speech"),
         epilog=("Examples:\n"
@@ -51,7 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--voice-text")
     parser.add_argument("--language")
     parser.add_argument("--cpu-threads", type=int)
+    parser.add_argument("--cpu-codec-threads", type=int)
+    parser.add_argument("--cpu-stream-frames", type=int)
     parser.add_argument("--output", type=Path, help="output WAV path for one-shot synthesis")
+    parser.add_argument("--no-play", action="store_true",
+                        help="save the WAV without playing it through the system audio output")
     parser.add_argument("--llm-provider", choices=("llama_cpp", "ollama"),
                         help="explicit LLM adapter; Sura does not scan for providers")
     parser.add_argument("--llm-url", help="configured llama.cpp or Ollama server base URL")
@@ -71,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.show_config:
             print(json.dumps(config.public_dict(), indent=2))
             return 0
-        config = _complete_runtime_config(config)
+        config = _complete_runtime_config(config, save_to=_config_destination(args))
         validate_config(config, require_runtime_paths=True)
     except KeyboardInterrupt:
         print("Sura setup cancelled.", file=sys.stderr)
@@ -83,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.text_or_file is not None:
             return _synthesize_once(config, args.text_or_file, args.output, parser,
-                                    mode=one_shot_mode)
+                                    mode=one_shot_mode, play_audio=not args.no_play)
         from .service import run_server
 
         run_server(config)
@@ -105,6 +110,8 @@ def _load(args: argparse.Namespace) -> AppConfig:
         "voice_reference_text": args.voice_text,
         "language": args.language,
         "cpu_threads": args.cpu_threads,
+        "cpu_codec_threads": args.cpu_codec_threads,
+        "cpu_stream_frames": args.cpu_stream_frames,
         "llm_provider": args.llm_provider,
         "llm_base_url": args.llm_url,
         "llm_model": args.llm_model,
@@ -114,7 +121,14 @@ def _load(args: argparse.Namespace) -> AppConfig:
     return load_config(config_path=args.config, overrides=overrides)
 
 
-def _complete_runtime_config(config: AppConfig) -> AppConfig:
+def _config_destination(args: argparse.Namespace) -> Path:
+    if args.config is not None:
+        return args.config
+    configured = os.environ.get("SURA_CONFIG")
+    return Path(configured).expanduser() if configured else Path.cwd() / "sura.toml"
+
+
+def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) -> AppConfig:
     required = (
         ("Qwen talker GGUF path (QWEN_TALKER_GGUF)", "talker_gguf", config.talker_gguf),
         ("Qwen codec GGUF path (QWEN_CODEC_GGUF)", "codec_gguf", config.codec_gguf),
@@ -133,7 +147,12 @@ def _complete_runtime_config(config: AppConfig) -> AppConfig:
     if not missing:
         return config
     if not sys.stdin.isatty():
-        names = ", ".join(name for _, name in missing)
+        env_names = {
+            "talker_gguf": "QWEN_TALKER_GGUF",
+            "codec_gguf": "QWEN_CODEC_GGUF",
+            "voice_reference_wav": "VOICE_REFERENCE_WAV",
+        }
+        names = ", ".join(env_names[name] for _, name in missing)
         raise ConfigError(
             f"required Qwen settings are missing ({names}); set the matching environment "
             "variables, provide a TOML file, or run 'sura setup'"
@@ -159,8 +178,7 @@ def _complete_runtime_config(config: AppConfig) -> AppConfig:
                 continue
             values[name] = path
             break
-    print("Tip: run 'sura setup' to save these paths for future runs.", file=sys.stderr)
-    return AppConfig(
+    completed = AppConfig(
         host=config.host,
         port=config.port,
         talker_gguf=values["talker_gguf"],
@@ -169,12 +187,18 @@ def _complete_runtime_config(config: AppConfig) -> AppConfig:
         voice_reference_text=config.voice_reference_text,
         language=config.language,
         cpu_threads=config.cpu_threads,
+        cpu_codec_threads=config.cpu_codec_threads,
+        cpu_stream_frames=config.cpu_stream_frames,
         llm_provider=config.llm_provider,
         llm_base_url=config.llm_base_url,
         llm_model=config.llm_model,
         llm_api_key=config.llm_api_key,
         llm_instructions=config.llm_instructions,
     )
+    if save_to is not None:
+        _write_config(save_to, completed)
+        print(f"Saved Qwen paths to {save_to}", file=sys.stderr)
+    return completed
 
 
 def _setup(argv: list[str]) -> int:
@@ -210,6 +234,8 @@ def _write_config(path: Path, config: AppConfig) -> None:
         f"voice_reference_text = {json.dumps(config.voice_reference_text)}",
         f"language = {json.dumps(config.language)}",
         f"cpu_threads = {config.cpu_threads}",
+        f"cpu_codec_threads = {config.cpu_codec_threads}",
+        f"cpu_stream_frames = {config.cpu_stream_frames}",
     ))
     if any((config.llm_provider, config.llm_base_url, config.llm_model,
             config.llm_instructions)):
@@ -231,7 +257,8 @@ def _write_config(path: Path, config: AppConfig) -> None:
 
 
 def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
-                     parser: argparse.ArgumentParser, *, mode: str) -> int:
+                     parser: argparse.ArgumentParser, *, mode: str,
+                     play_audio: bool = True) -> int:
     if mode == "say":
         source = Path(text_or_file).expanduser()
         if source.is_file():
@@ -253,43 +280,69 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
     if output is not None and output.suffix.lower() != ".wav":
         parser.error("--output path must use the .wav extension")
 
-    from .speech import QwenSpeech, WavWriter, sentence_fragments
+    import numpy as np
+
+    from .speech import AudioPlayer, QwenSpeech, WavWriter, quiet_native_output, sentence_fragments
 
     writer = None
     speech = None
+    player = AudioPlayer() if play_audio else None
+    sample_count = 0
     try:
         if mode == "ask":
             from .llm import LlmClient
 
             chunks = _queued_llm_chunks(LlmClient(config), text_or_file)
-        speech = QwenSpeech(
-            config.talker_gguf,
-            config.codec_gguf,
-            config.voice_reference_wav,
-            reference_text=config.voice_reference_text,
-            language=config.language,
-            cpu_threads=config.cpu_threads,
-        )
+        with quiet_native_output():
+            speech = QwenSpeech(
+                config.talker_gguf,
+                config.codec_gguf,
+                config.voice_reference_wav,
+                reference_text=config.voice_reference_text,
+                language=config.language,
+                cpu_threads=config.cpu_threads,
+                cpu_codec_threads=config.cpu_codec_threads,
+                cpu_stream_frames=config.cpu_stream_frames,
+            )
         writer = WavWriter(output_path=output)
         received_text = False
+        sentence_count = 0
         for sentence in sentence_fragments(_show_chunks(chunks, enabled=mode == "ask")):
             received_text = True
-            for frame in speech.stream(sentence):
-                writer.write(frame)
+            if sentence_count:
+                pause = np.zeros(round(0.22 * 24_000), dtype=np.float32)
+                writer.write(pause)
+                sample_count += len(pause)
+                if player is not None:
+                    player.write(pause)
+            with quiet_native_output():
+                for frame in speech.stream(sentence):
+                    writer.write(frame)
+                    sample_count += len(frame)
+                    if player is not None:
+                        player.write(frame)
+            sentence_count += 1
         if not received_text:
             raise RuntimeError("LLM returned no speech text")
         writer.close()
+        playback_error = player.close() if player is not None else None
         if mode == "ask":
             print()
-        print(writer.path)
+        if playback_error:
+            print(f"Audio playback unavailable: {playback_error}", file=sys.stderr)
+        duration = sample_count / 24_000
+        print(f"Saved audio: {writer.path} ({duration:.1f} seconds)")
         return 0
     except Exception:
         if writer is not None:
             writer.discard()
         raise
     finally:
+        if player is not None:
+            player.close()
         if speech is not None:
-            speech.close()
+            with quiet_native_output():
+                speech.close()
 
 
 def _queued_llm_chunks(client, prompt: str):

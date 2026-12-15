@@ -131,9 +131,9 @@ one-shot synthesis; a bare prompt uses only an explicitly configured LLM;
 no arguments starts the WebSocket server. The focused offline suite passed 17
 tests before the CLI LLM adapter and packaged prompt/catalog were added:
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
-The protocol handler is covered with a mocked WebSocket. The latest CLI and
-prompt/catalog changes are not yet covered by a test run. Live socket binding,
-LLM-provider streaming, and CPU inference remain Phase 3 verification work.
+The protocol handler is covered with a mocked WebSocket. Phase 3 subsequently
+ran the updated 21-test suite successfully. Live socket binding and live
+LLM-provider streaming remain unverified.
 
 ## Phase 3 — CPU Qwen GGUF runtime and end-to-end streaming
 
@@ -141,29 +141,42 @@ LLM-provider streaming, and CPU inference remain Phase 3 verification work.
 streaming, optional CLI LLM adapters, and stop behavior. This is the next
 phase. Keep automatic LLM discovery out of scope.
 
-- [ ] Confirm the installed native runtime reports CPU-only operation and
+- [x] Confirm the installed native runtime reports CPU-only operation and
   accepts the configured GGUF model pair; keep GPU/Vulkan execution out.
-- [ ] Load model and voice paths only from configuration, never from project
-  symlinks or developer-specific paths.
-- [ ] Verify `sura say TEXT` and `sura say file.txt` generate valid WAV files
+- [x] Load model and voice paths only from explicit configuration; the smoke
+  supplied environment paths and the application contains no developer paths.
+- [x] Verify `sura say TEXT` and `sura say file.txt` generate valid WAV files
   using the configured voice and CPU runtime.
-- [ ] Verify a WebSocket client can stream partial text into Qwen, receive
+- [x] Exercise active-turn cancellation through the WebSocket handler with the
+  real Qwen runtime and record first-audio/stop-ack timings.
+- [ ] Verify a real WebSocket client can stream partial text into Qwen, receive
   ordered PCM frames, and use stop to cancel the active turn.
-- [ ] Verify configured llama.cpp and Ollama CLI adapters stream response
-  text into sentence handling and Qwen without probing endpoint ports.
-- [ ] Support the user's `reference-audio` locally for voice cloning tests;
+- [x] Verify mocked llama.cpp and Ollama streams and the CLI-to-Qwen sentence
+  boundary without probing endpoint ports.
+- [x] Verify an explicitly configured live llama.cpp endpoint through the CLI.
+  The user's terminal log confirms streamed LLM text reached Qwen and produced
+  multiple sentence audio segments; the last turn was stopped with Ctrl+C.
+- [x] Add CLI speaker playback, clean streamed text output, native log
+  suppression, sentence pauses, and a final WAV/duration report.
+- [ ] Verify audible playback on a real output device. This runner has no
+  `/dev/snd`; its `ffplay` audio backend reports an operation-not-permitted
+  error, while WAV generation succeeds.
+- [x] Support the user's `reference-audio` locally for voice cloning tests;
   keep voice setup replaceable for later recordings and emotions.
-- [ ] Tune and document CPU thread, quantization, buffering, and voice cloning
-  settings as configuration rather than hidden defaults.
-- [ ] Run the focused offline suite once for current changes, including mocked
+- [x] Record a CPU thread/quantization performance baseline and current model
+  instruction-control capability.
+- [ ] Tune thread count and buffering for acceptable realtime factor and
+  resource use; current measured generation is slower than real-time.
+- [x] Run the focused offline suite once for current changes, including mocked
   configured-LLM stream and prompt-resource boundaries.
 - [ ] Install the declared server dependency and verify a real WebSocket client
-  can connect, stream text, receive PCM, and stop a turn.
-- [ ] Measure startup, first-audio, and stop latency; record native
-  frame-boundary cancellation limits and the exact local smoke commands.
-- [ ] Document which Qwen model types and native CPU builds accept emotion
-  instructions. The current catalog guides LLM wording only; do not mark
-  audible emotion control complete without runtime evidence.
+  can connect, stream text, receive PCM, and stop a turn. Installation was
+  attempted but the package index could not resolve in this environment.
+- [x] Measure first-audio and stop acknowledgement, and record a process
+  wall-time/RSS sample plus the exact local smoke commands.
+- [x] Document the tested Qwen Base model's lack of emotion instruction input;
+  do not mark audible emotion control complete without a compatible model and
+  native runtime.
 
 **Acceptance:** configured GGUF/reference assets produce valid CPU audio;
 streaming text begins synthesis before the client finishes sending; stop
@@ -171,6 +184,16 @@ prevents further frames after its acknowledgement; configured CLI LLM text
 flows into TTS; and missing assets/endpoints fail with actionable guidance.
 Record verified model-specific emotion limitations instead of implying that
 the emotion catalog controls audio.
+
+**Phase 3 progress:** the offline suite and local CPU synthesis checks pass.
+The user's terminal log additionally confirms a live llama.cpp-to-Qwen CLI
+run. Real WebSocket validation remains blocked here by the missing
+`websockets` package, unavailable package-index DNS, and denied loopback binds.
+This runner has no usable speaker device, so the new CLI playback path could
+not be heard here; the same path successfully generated and saved a valid WAV.
+See [`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md) for measurements,
+logs, and commands. Phase 3 remains open for real WebSocket and physical audio
+output validation, plus performance tuning.
 
 ## Phase 4 — source and dependency reduction
 
