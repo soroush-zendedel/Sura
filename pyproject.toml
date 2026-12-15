@@ -26,6 +26,9 @@ package-dir = {"" = "src"}
 where = ["src"]
 include = ["sura*"]
 
+[tool.setuptools.package-data]
+sura = ["prompts/*.md", "prompts/*.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

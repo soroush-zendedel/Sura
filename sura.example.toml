@@ -31,6 +31,7 @@ cpu_threads = 0
 # provider = "llama_cpp" # or "ollama"
 # base_url = "http://127.0.0.1:8080" # llama.cpp; use its configured server URL
 # model = "your-model-name"
+# instructions = "Use a warm, calm tone and explain unfamiliar terms simply."
 #
 # Ollama example:
 # provider = "ollama"

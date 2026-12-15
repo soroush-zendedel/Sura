@@ -3,10 +3,26 @@
 from __future__ import annotations
 
 import json
+import tomllib
+from importlib.resources import files
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .config import AppConfig, ConfigError
+
+
+def _narrator_prompt() -> str:
+    prompt_dir = files("sura").joinpath("prompts")
+    prompt = prompt_dir.joinpath("narrator.md").read_text(encoding="utf-8").strip()
+    catalog_text = prompt_dir.joinpath("emotions.toml").read_text(encoding="utf-8")
+    catalog = tomllib.loads(catalog_text).get("emotions", {})
+    if not catalog:
+        raise RuntimeError("Sura's emotion catalog is empty")
+    profiles = [
+        f"- {emotion_id}: {entry['description']}"
+        for emotion_id, entry in catalog.items()
+    ]
+    return prompt + "\n\nAvailable emotion palette:\n" + "\n".join(profiles)
 
 
 class LlmClient:
@@ -22,6 +38,9 @@ class LlmClient:
         self.base_url = config.llm_base_url.rstrip("/")
         self.model = config.llm_model
         self.api_key = config.llm_api_key
+        self.instructions = _narrator_prompt()
+        if config.llm_instructions.strip():
+            self.instructions += "\n\nAdditional user instructions: " + config.llm_instructions.strip()
 
     def stream(self, prompt: str):
         if self.provider == "llama_cpp":
@@ -35,7 +54,10 @@ class LlmClient:
         endpoint = self._endpoint("/v1/chat/completions", ("/chat/completions",))
         body = json.dumps({
             "model": self.model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [
+                {"role": "system", "content": self.instructions},
+                {"role": "user", "content": prompt},
+            ],
             "stream": True,
         }).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
@@ -47,7 +69,10 @@ class LlmClient:
         endpoint = self._endpoint("/api/chat", ("/chat",))
         body = json.dumps({
             "model": self.model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [
+                {"role": "system", "content": self.instructions},
+                {"role": "user", "content": prompt},
+            ],
             "stream": True,
         }).encode("utf-8")
         request = Request(endpoint, data=body, headers={"Content-Type": "application/json"})

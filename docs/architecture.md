@@ -19,7 +19,12 @@ Sura WebSocket service ──► sentence queue ──► CPU Qwen GGUF runtime
 
 For CLI use, an explicitly configured local LLM streams text through a small
 provider adapter into the same CPU Qwen speech boundary. `sura say TEXT`
-bypasses the LLM and sends supplied text directly to Qwen.
+bypasses the LLM and sends supplied text directly to Qwen. Prompt requests
+include a default narrator system instruction for concise spoken language;
+optional user instructions extend that style. The instruction is packaged in
+`src/sura/prompts/narrator.md`; the separate `emotions.toml` catalog guides
+LLM wording and reserves stable IDs and TTS hints for future backend control.
+Accent and dialect remain separate from emotional delivery.
 
 The protocol uses one WebSocket for complete-text or streamed-text input, PCM
 audio output, and control messages. Connections start idle. A client can send

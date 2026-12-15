@@ -74,6 +74,13 @@ copy secrets into TOML. Sura does not probe default ports. `--llm-provider`,
 `--llm-url`, and `--llm-model` can override the saved settings for one run.
 For safety, `sura --show-config` redacts any configured LLM API key.
 
+Prompt mode adds a built-in narrator system instruction: it asks the LLM for a
+focused, conversational answer with short sentences and plain text suitable for
+listening. It discourages headings, lists, tables, and other visual formatting.
+Add `[llm].instructions` or set `SURA_LLM_INSTRUCTIONS` to add preferences such
+as tone or pronunciation; these instructions supplement the narrator defaults.
+The `--llm-instructions` option applies extra instructions for one run.
+
 For example, configure llama.cpp with its server URL and the model name it
 serves:
 
@@ -87,6 +94,27 @@ model = "your-model-name"
 For Ollama, use `provider = "ollama"`, its server URL (commonly
 `http://127.0.0.1:11434`), and the installed model name. These examples are
 explicit settings; Sura does not assume or probe those ports.
+
+## Emotions and accents
+
+LLM narration guidance and the emotion palette are kept as separate packaged
+resources: [`narrator.md`](src/sura/prompts/narrator.md) contains the spoken-
+language rules, and [`emotions.toml`](src/sura/prompts/emotions.toml) defines
+stable emotion IDs, descriptions, and future TTS instruction hints. Add a new
+emotion by adding a profile to that catalog. Accent and dialect are separate
+voice properties and should not be mixed into emotion profiles.
+
+For now, the catalog guides how the LLM phrases its answer. The current native
+Qwen adapter does not send an emotion instruction to the audio model, so the
+catalog does not guarantee audible emotion changes. Sura's current speech call
+passes text, language, and reference voice data only
+([`speech.py`](src/sura/speech.py)). Qwen3-TTS instruction support depends on
+model type: the official guide lists it for CustomVoice and VoiceDesign, while
+the Base voice-cloning model does not list instruction control
+([Qwen3-TTS model guide](https://github.com/QwenLM/Qwen3-TTS)). A later audio
+backend change can map catalog `tts_instruction` values once the CPU GGUF
+runtime supports them. Emotion reference recordings should use the same voice
+if they are meant to preserve the speaker's accent and identity.
 
 ## Text and audio protocol
 

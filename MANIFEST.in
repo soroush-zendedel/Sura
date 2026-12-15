@@ -5,6 +5,7 @@ include NOTICE
 include LICENSING_ADDENDUM.md
 include requirements.txt
 recursive-include src/sura *.py
+recursive-include src/sura/prompts *.md *.toml
 recursive-include docs *.md
 prune tests
 prune models

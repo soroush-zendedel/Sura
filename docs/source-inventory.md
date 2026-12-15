@@ -5,6 +5,7 @@
 | Path | Purpose |
 | --- | --- |
 | `src/sura/` | Sura's Python CLI and service: config/setup, direct one-shot WAV output, incoming WebSocket text, turn control, CPU Qwen inference, and PCM streaming. |
+| `src/sura/prompts/` | Packaged narrator prompt and extensible emotion catalog used by LLM command mode. |
 | `sura.example.toml` | Documented starter config; copy it to the ignored local `sura.toml` and set local model and voice paths. |
 | `tests/` | Focused Python tests. Audio recordings do not belong here. |
 | `tools/emotion_voice_fixtures.py` | Lists local emotion voice samples from the catalog. |

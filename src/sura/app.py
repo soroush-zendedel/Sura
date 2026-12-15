@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="explicit LLM adapter; Sura does not scan for providers")
     parser.add_argument("--llm-url", help="configured llama.cpp or Ollama server base URL")
     parser.add_argument("--llm-model", help="model name served by the configured endpoint")
+    parser.add_argument("--llm-instructions", help="extra instructions for spoken response style")
     parser.add_argument("--show-config", action="store_true",
                         help="print effective settings without loading models")
     args = parser.parse_args(arguments)
@@ -108,6 +109,7 @@ def _load(args: argparse.Namespace) -> AppConfig:
         "llm_base_url": args.llm_url,
         "llm_model": args.llm_model,
         "llm_api_key": None,
+        "llm_instructions": args.llm_instructions,
     }
     return load_config(config_path=args.config, overrides=overrides)
 
@@ -171,6 +173,7 @@ def _complete_runtime_config(config: AppConfig) -> AppConfig:
         llm_base_url=config.llm_base_url,
         llm_model=config.llm_model,
         llm_api_key=config.llm_api_key,
+        llm_instructions=config.llm_instructions,
     )
 
 
@@ -208,11 +211,13 @@ def _write_config(path: Path, config: AppConfig) -> None:
         f"language = {json.dumps(config.language)}",
         f"cpu_threads = {config.cpu_threads}",
     ))
-    if any((config.llm_provider, config.llm_base_url, config.llm_model)):
+    if any((config.llm_provider, config.llm_base_url, config.llm_model,
+            config.llm_instructions)):
         lines.extend(("", "[llm]"))
         for key, value in (("provider", config.llm_provider),
                            ("base_url", config.llm_base_url),
-                           ("model", config.llm_model)):
+                           ("model", config.llm_model),
+                           ("instructions", config.llm_instructions or None)):
             if value is not None:
                 lines.append(f"{key} = {json.dumps(value)}")
     lines.append("")

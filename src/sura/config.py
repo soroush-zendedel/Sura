@@ -27,6 +27,7 @@ class AppConfig:
     llm_base_url: str | None = None
     llm_model: str | None = None
     llm_api_key: str | None = None
+    llm_instructions: str = ""
 
     def public_dict(self) -> dict[str, Any]:
         values = asdict(self)
@@ -51,6 +52,7 @@ _FIELDS = {
     "llm_base_url": ("llm", "base_url", "SURA_LLM_URL", str, None),
     "llm_model": ("llm", "model", "SURA_LLM_MODEL", str, None),
     "llm_api_key": ("llm", "api_key", "SURA_LLM_API_KEY", str, None),
+    "llm_instructions": ("llm", "instructions", "SURA_LLM_INSTRUCTIONS", str, ""),
 }
 _ALLOWED_KEYS: dict[str, set[str]] = {}
 for _section, _key, _env, _converter, _default in _FIELDS.values():

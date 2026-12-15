@@ -1,0 +1,31 @@
+# Stable emotion IDs with descriptions for spoken-language generation.
+# `tts_instruction` records a future audio-backend hint. The current native
+# Qwen adapter does not pass this field to the TTS runtime.
+
+[emotions.neutral]
+description = "Clear, even, and composed; use when no stronger feeling fits."
+tts_instruction = "Speak naturally with balanced, unforced delivery."
+
+[emotions.curious]
+description = "Interested and exploratory; explain ideas with a sense of discovery."
+tts_instruction = "Use a gently inquisitive tone with light emphasis on discoveries."
+
+[emotions.warm]
+description = "Friendly and welcoming; make explanations feel approachable."
+tts_instruction = "Use a warm, relaxed, encouraging delivery."
+
+[emotions.reassuring]
+description = "Calm and supportive; use for guidance, uncertainty, or stressful topics."
+tts_instruction = "Speak calmly and steadily, with gentle reassurance."
+
+[emotions.serious]
+description = "Focused and respectful; use for important or sensitive subjects."
+tts_instruction = "Use a measured, respectful tone without dramatizing."
+
+[emotions.excited]
+description = "Upbeat and energetic; use when the subject is genuinely positive."
+tts_instruction = "Use lively pacing and brighter emphasis while staying clear."
+
+[emotions.sad]
+description = "Gentle and empathetic; use when acknowledging loss or disappointment."
+tts_instruction = "Use a soft, compassionate delivery without exaggeration."
