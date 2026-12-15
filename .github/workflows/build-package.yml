@@ -1,0 +1,40 @@
+name: Build Python package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and build tool
+        run: python -m pip install --upgrade pip build && python -m pip install -e .
+
+      - name: Run focused test suite once
+        run: python -m unittest discover -s tests -v
+
+      - name: Build wheel and source distribution
+        run: python -m build --wheel --sdist
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sura-python-package-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

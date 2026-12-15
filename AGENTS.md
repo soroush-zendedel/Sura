@@ -94,8 +94,24 @@ live llama.cpp prompt streamed text into Qwen and generated WAV audio. The CLI
 now plays frames through optional `ffplay`, suppresses native diagnostic output,
 and saves a WAV. The user reports that smooth audible chunk playback works
 with the native CPU settings set to 6/6/4; this runner has no `/dev/snd` to
-verify playback independently. Real WebSocket binding remains unverified
-because `websockets` is absent, package-index DNS is unavailable, and loopback
-binds are denied. The current Base GGUF runtime
+verify playback independently. The user's live WebSocket client smoke verified
+connection, streamed PCM, stop acknowledgement, and a fresh turn; this runner
+still denies loopback socket access. The current Base GGUF runtime
 reports no instruction channel; the emotion catalog does not establish audible
 emotion control. Do not claim these blocked capabilities as verified.
+
+## Reusable runners
+
+- Put repeatable local smoke checks, diagnostics, and one-off workflow scripts
+  in the root `runners/` directory, with one purpose per script and a clear
+  filename. Keep test code in `tests/`; runners are executable user workflows,
+  not substitutes for focused unit tests.
+- Make Python runners runnable from the project root using `python3
+  runners/<script_name>.py`. A runner that imports the source package should
+  add the repository's `src/` directory to `sys.path` itself so this command
+  works without an editable install.
+- Each runner should explain its prerequisites and what success looks like,
+  avoid embedding machine-specific asset paths or secrets, and use configured
+  defaults or explicit environment/CLI inputs. Record runner commands and
+  meaningful results in the relevant phase documentation.
+- Preserve existing runner files and user changes; do not stage or commit.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from importlib.resources import files
 from urllib.error import HTTPError, URLError
@@ -50,33 +51,66 @@ class LlmClient:
         else:
             raise ConfigError(f"unsupported LLM provider: {self.provider}")
 
-    def _stream_openai_compatible(self, prompt: str):
+    def title(self, prompt: str) -> str:
+        """Ask the configured model for a short filename title, without answer text."""
+        title_prompt = f"Create a short title for this request:\n{prompt}"
+        instructions = (
+            "You create short audio filenames. Return only a title of 2 to 6 words. "
+            "Do not explain, answer the request, or add punctuation or quotation marks."
+        )
+        chunks = (self._stream_openai_compatible(title_prompt, stream=False,
+                                                 instructions=instructions)
+                  if self.provider == "llama_cpp"
+                  else self._stream_ollama(title_prompt, stream=False,
+                                           instructions=instructions))
+        raw = "".join(chunks).strip()
+        first_line = raw.splitlines()[0].strip(" \t\r\n\"'`.,:;!?-") if raw else ""
+        words = re.findall(r"[\w]+(?:['’][\w]+)?", first_line, flags=re.UNICODE)
+        return " ".join(words[:6])
+
+    def _stream_openai_compatible(self, prompt: str, *, stream: bool = True,
+                                  instructions: str | None = None):
         endpoint = self._endpoint("/v1/chat/completions", ("/chat/completions",))
         body = json.dumps({
             "model": self.model,
             "messages": [
-                {"role": "system", "content": self.instructions},
+                {"role": "system", "content": instructions or self.instructions},
                 {"role": "user", "content": prompt},
             ],
-            "stream": True,
+            "stream": stream,
         }).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        yield from self._stream_sse(endpoint, body, headers)
+        if stream:
+            yield from self._stream_sse(endpoint, body, headers)
+        else:
+            request = Request(endpoint, data=body, headers=headers)
+            with self._open(request) as response:
+                item = json.loads(response.read().decode("utf-8"))
+            content = item.get("choices", [{}])[0].get("message", {}).get("content", "")
+            if content:
+                yield content
 
-    def _stream_ollama(self, prompt: str):
+    def _stream_ollama(self, prompt: str, *, stream: bool = True,
+                       instructions: str | None = None):
         endpoint = self._endpoint("/api/chat", ("/chat",))
         body = json.dumps({
             "model": self.model,
             "messages": [
-                {"role": "system", "content": self.instructions},
+                {"role": "system", "content": instructions or self.instructions},
                 {"role": "user", "content": prompt},
             ],
-            "stream": True,
+            "stream": stream,
         }).encode("utf-8")
         request = Request(endpoint, data=body, headers={"Content-Type": "application/json"})
         with self._open(request) as response:
+            if not stream:
+                item = json.loads(response.read().decode("utf-8"))
+                content = item.get("message", {}).get("content", "")
+                if content:
+                    yield content
+                return
             for raw_line in response:
                 if not raw_line.strip():
                     continue

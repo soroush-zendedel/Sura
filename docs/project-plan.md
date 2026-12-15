@@ -149,8 +149,11 @@ phase. Keep automatic LLM discovery out of scope.
   using the configured voice and CPU runtime.
 - [x] Exercise active-turn cancellation through the WebSocket handler with the
   real Qwen runtime and record first-audio/stop-ack timings.
-- [ ] Verify a real WebSocket client can stream partial text into Qwen, receive
-  ordered PCM frames, and use stop to cancel the active turn.
+- [x] Verify a real WebSocket client can stream partial text into Qwen, receive
+  ordered PCM frames, and use stop to cancel the active turn. The user's live
+  run received PCM before ending the first turn, acknowledged stop, then
+  completed a fresh turn on the same connection; see
+  [`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md).
 - [x] Verify mocked llama.cpp and Ollama streams and the CLI-to-Qwen sentence
   boundary without probing endpoint ports.
 - [x] Verify an explicitly configured live llama.cpp endpoint through the CLI.
@@ -169,9 +172,10 @@ phase. Keep automatic LLM discovery out of scope.
   resource use; current measured generation is slower than real-time.
 - [x] Run the focused offline suite once for current changes, including mocked
   configured-LLM stream and prompt-resource boundaries.
-- [ ] Install the declared server dependency and verify a real WebSocket client
-  can connect, stream text, receive PCM, and stop a turn. Installation was
-  attempted but the package index could not resolve in this environment.
+- [x] Install the declared server dependency and verify a real WebSocket client
+  can connect, stream text, receive PCM, and stop a turn. The local runtime
+  has `websockets 17.4` and the user's live run passed; this runner cannot
+  open loopback connections.
 - [x] Measure first-audio and stop acknowledgement, and record a process
   wall-time/RSS sample plus the exact local smoke commands.
 - [x] Document the tested Qwen Base model's lack of emotion instruction input;
@@ -187,13 +191,13 @@ the emotion catalog controls audio.
 
 **Phase 3 progress:** the offline suite and local CPU synthesis checks pass.
 The user's terminal log additionally confirms a live llama.cpp-to-Qwen CLI
-run. Real WebSocket validation remains blocked here by the missing
-`websockets` package, unavailable package-index DNS, and denied loopback binds.
+run, and the user's live WebSocket smoke confirmed streaming, stop, and
+same-connection turn reuse. This runner cannot open loopback connections.
 This runner has no usable speaker device, so the new CLI playback path could
 not be heard here; the same path successfully generated and saved a valid WAV.
 See [`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md) for measurements,
-logs, and commands. Phase 3 remains open for real WebSocket and physical audio
-output validation, plus performance tuning.
+logs, and commands. Phase 3 remains open for physical audio output validation
+and performance tuning.
 
 ## Phase 4 — source and dependency reduction
 
@@ -226,6 +230,8 @@ local binaries, or emotion recordings; the focused CPU workflow remains usable.
   clear provenance, licensing, and extraction/use instructions.
 - [ ] Add a release checklist covering versioning, source archive inspection,
   checksums, focused CPU smoke, and GitHub release notes.
+- [x] Add a GitHub Actions workflow that runs the focused suite, builds wheel
+  and sdist artifacts, and uploads them without publishing.
 - [ ] Document user-provided voice setup and how to add future emotion samples
   locally without placing them in the source repository.
 - [ ] Review the final source tree and record artifact sizes.

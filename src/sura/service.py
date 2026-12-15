@@ -49,8 +49,9 @@ class _Outbound:
 class SpeechWebSocketServer:
     """One active CPU synthesis turn at a time, shared across connections."""
 
-    def __init__(self, speech: QwenSpeech):
+    def __init__(self, speech: QwenSpeech, segment_max_chars: int = 180):
         self._speech = speech
+        self._segment_max_chars = segment_max_chars
         self._engine_lock = threading.Lock()
 
     async def handler(self, websocket: Any) -> None:
@@ -223,7 +224,7 @@ class SpeechWebSocketServer:
             if turn.save_wav:
                 wav_writer = WavWriter()
             chunks = self._text_chunks(turn)
-            for sentence in sentence_fragments(chunks):
+            for sentence in sentence_fragments(chunks, max_chars=self._segment_max_chars):
                 if turn.cancellation.is_set():
                     return
                 frames = self._speech.stream(sentence, turn.cancellation)
@@ -384,11 +385,12 @@ class SpeechWebSocketServer:
         return message if isinstance(message, dict) else None
 
 
-async def serve(host: str, port: int, speech: QwenSpeech, server_factory=None) -> None:
+async def serve(host: str, port: int, speech: QwenSpeech, server_factory=None,
+                *, segment_max_chars: int = 180) -> None:
     if server_factory is None:
         from websockets.asyncio.server import serve as server_factory
 
-    service = SpeechWebSocketServer(speech)
+    service = SpeechWebSocketServer(speech, segment_max_chars=segment_max_chars)
     async with server_factory(
         service.handler,
         host,
@@ -421,6 +423,7 @@ def run_server(config) -> None:
         cpu_stream_frames=config.cpu_stream_frames,
     )
     try:
-        asyncio.run(serve(config.host, config.port, speech, websocket_serve))
+        asyncio.run(serve(config.host, config.port, speech, websocket_serve,
+                          segment_max_chars=config.segment_max_chars))
     finally:
         speech.close()

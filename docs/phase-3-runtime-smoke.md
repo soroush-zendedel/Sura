@@ -62,6 +62,40 @@ The stop time includes the mocked transport and this machine's scheduling. The
 native call can only stop at a frame boundary; this run observed cancellation
 without allowing the next generated frame to be sent.
 
+The user's later CLI output reported a 16.5-second complete WAV while native
+Qwen diagnostics reported 4.00 seconds for one generation call. These are
+different measurements: the CLI synthesizes sentence fragments in separate
+native calls, then combines their frames and inserted pauses into one WAV.
+The CLI duration is calculated from the complete WAV sample count; the native
+RTF and audio-duration line describes an individual native generation call.
+
+## Live WebSocket client smoke
+
+The user ran the reusable live client against Sura in the normal local
+environment:
+
+```bash
+python runners/websocket_stream_stop_smoke.py
+```
+
+Observed output:
+
+```text
+Connected: {'type': 'ready', 'protocol': 'sura.v1', 'audio': {'encoding': 'pcm_s16le', 'sample_rate': 24000, 'channels': 1}}
+Streaming check passed: received 3840 bytes of PCM.
+Stop check passed: {'type': 'turn_stopped', 'turn_id': 'smoke-stop'}
+Fresh turn passed: received 13 PCM frames; {'type': 'turn_ended', 'turn_id': 'smoke-fresh'}
+```
+
+This verifies a real client connection, audio arriving while the first turn
+was still open, stop acknowledgement, and a new turn on the same connection.
+The client treats any binary audio received while waiting for the stop
+acknowledgement as a failure. The runner environment could not repeat the
+network check: `venv/bin/python runners/websocket_stream_stop_smoke.py` failed
+when creating its client socket with `PermissionError: [Errno 1] Operation not
+permitted`. Its local virtualenv has `websockets 17.4`; the remaining limit is
+this runner's loopback socket restriction.
+
 ## CPU timing and memory sample
 
 One earlier automatic-thread CLI run selected six threads and reported:
@@ -88,9 +122,10 @@ frame promptly.
   returned `PermissionError: Operation not permitted`; `llama-cli` also failed
   while trying to obtain a server port. The execution sandbox blocks sockets,
   so no local server could be started here. No existing process was stopped.
-- The venv and system Python do not have `websockets` installed. Installing
-  `websockets>=14,<18` failed because package-index DNS could not resolve. A
-  real Sura WebSocket connect/stream/stop smoke is therefore still outstanding.
+- The local virtualenv has `websockets 17.4`, and the user's live
+  `runners/websocket_stream_stop_smoke.py` run passed. This execution runner
+  cannot open client/server loopback sockets, so repeatable live automation
+  must run in the user's normal environment.
 - The user's `logs/new-log.log` confirms a live configured llama.cpp response
   streamed through the CLI into Qwen. The native Qwen logs initially cluttered
   the terminal; the CLI now suppresses them during ordinary use.
@@ -100,8 +135,13 @@ frame promptly.
 - Audible emotion control is unverified and unavailable through the tested
   Base runtime path. The emotion catalog currently guides LLM wording only.
 
-To finish the live checks in an environment that permits loopback sockets,
-start the existing CPU server explicitly:
+The live WebSocket check is complete in the user's normal environment. For
+future repeat runs, start Sura in one terminal and run
+`python runners/websocket_stream_stop_smoke.py` from the repository root in
+another. The runner environment remains unable to open loopback sockets.
+
+To repeat the live LLM CLI check in an environment that permits loopback
+sockets, start the existing CPU server explicitly:
 
 ```bash
 llama.cpp/build-cpu/bin/llama-server \
@@ -114,9 +154,10 @@ Then configure `SURA_LLM_PROVIDER=llama_cpp`,
 `SURA_LLM_URL=http://127.0.0.1:18080`, and
 `SURA_LLM_MODEL=sura-local`, alongside the three Qwen TTS environment paths,
 and run `sura "Explain the Linux kernel"`. Install the declared `websockets`
-dependency in that same runtime before the real WebSocket smoke.
+dependency in that same runtime.
 
-Phase 3 remains in progress until those live checks run successfully.
+Phase 3 remains in progress for performance tuning and physical audio output
+validation.
 
 ## CLI audio and terminal follow-up
 

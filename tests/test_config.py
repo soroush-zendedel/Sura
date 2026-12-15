@@ -11,7 +11,10 @@ from sura.config import AppConfig, ConfigError, load_config
 
 class ConfigTests(unittest.TestCase):
     def test_defaults_are_portable_and_localhost_only(self):
-        config = load_config(environ={})
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_file = Path(temp_dir) / "empty.toml"
+            config_file.write_text("", encoding="utf-8")
+            config = load_config(config_path=config_file, environ={})
         self.assertEqual(config, AppConfig())
         self.assertEqual(config.host, "127.0.0.1")
         self.assertEqual(config.port, 3333)
@@ -53,10 +56,13 @@ class ConfigTests(unittest.TestCase):
 
     def test_missing_runtime_settings_have_actionable_diagnostic(self):
         stderr = io.StringIO()
-        with patch.dict("os.environ", {}, clear=True):
-            with contextlib.redirect_stderr(stderr):
-                with self.assertRaises(SystemExit) as result:
-                    main([])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_file = Path(temp_dir) / "empty.toml"
+            config_file.write_text("", encoding="utf-8")
+            with patch.dict("os.environ", {"SURA_CONFIG": str(config_file)}, clear=True):
+                with contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as result:
+                        main([])
         self.assertEqual(result.exception.code, 2)
         self.assertIn("QWEN_TALKER_GGUF", stderr.getvalue())
         self.assertIn("VOICE_REFERENCE_WAV", stderr.getvalue())

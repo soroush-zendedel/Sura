@@ -1,25 +1,33 @@
-# Local development links and private assets
+# Local configuration, credentials, development links, and private voice data
+/.env
+/sura.toml
+/venv/
+/.venv/
 /llama.cpp
 /models
 /reference-audio
-/venv
 
-# Local emotion recordings; keep their catalog and instructions in source
+# Local-only emotion recordings; keep their catalog and instructions visible
 /test-assets/voices/emotions/*
 !/test-assets/voices/emotions/README.md
 !/test-assets/voices/emotions/catalog.json
 
-# Python caches and package/build output
+# Generated model/audio assets and local runtime output
+*.gguf
+/*.wav
+/*.txt
+!/requirements.txt
+/logs/
+/test_outputs/
+/.sura-runtime/
+
+# Python caches, environments, and package build output
 __pycache__/
 *.py[cod]
 *.egg-info/
+/.pytest_cache/
+/.mypy_cache/
+/.ruff_cache/
 /build/
 /dist/
-.pytest_cache/
-
-# Local configuration and generated audio
-.env
-/sura.toml
-/logs/
-/test_outputs/
-/sura-*.wav
+.coverage

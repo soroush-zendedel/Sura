@@ -111,6 +111,7 @@ class LlmClientTests(unittest.TestCase):
         with patch("sura.llm.LlmClient", return_value=FakeLlm()), \
                 patch("sura.speech.QwenSpeech", return_value=speech), \
                 patch("sura.speech.WavWriter", return_value=writer), \
+                patch("sura.app._write_text_atomically"), \
                 contextlib.redirect_stdout(io.StringIO()):
             result = _synthesize_once(
                 config, "Explain Linux", None, argparse.ArgumentParser(prog="sura"), mode="ask"
@@ -118,7 +119,7 @@ class LlmClientTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(speech.sentences, ["First sentence.", "Second sentence."])
-        self.assertEqual(len(writer.frames), 2)
+        self.assertEqual(len(writer.frames), 3)  # two audio writes plus the inter-sentence pause
         self.assertTrue(writer.closed)
 
 

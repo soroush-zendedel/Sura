@@ -107,9 +107,33 @@ class QwenSpeech:
         self._native.close()
 
 
-def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180) -> Iterator[str]:
-    """Turn token fragments into short, speakable chunks."""
+def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180,
+                       group_sentences: bool = False) -> Iterator[str]:
+    """Turn token fragments into speakable chunks, optionally batching sentences."""
     pending = ""
+    grouped = ""
+
+    def emit(piece: str):
+        nonlocal grouped
+        if not group_sentences:
+            yield piece
+            return
+        if grouped and len(grouped) + 1 + len(piece) > max_chars:
+            yield grouped
+            grouped = piece
+        else:
+            grouped = f"{grouped} {piece}".strip()
+
+    def split_long_piece(piece: str):
+        while len(piece) > max_chars:
+            boundary = piece.rfind(" ", 0, max_chars + 1)
+            if boundary < max_chars // 2:
+                boundary = max_chars
+            yield piece[:boundary].strip()
+            piece = piece[boundary:].lstrip()
+        if piece:
+            yield piece
+
     for chunk in chunks:
         pending += chunk
         while True:
@@ -119,15 +143,19 @@ def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180) -> Iterat
                 break
             piece, pending = pending[:boundary].strip(), pending[boundary:].lstrip()
             if piece:
-                yield piece
+                for fragment in split_long_piece(piece):
+                    yield from emit(fragment)
         while len(pending) >= max_chars:
             boundary = pending.rfind(" ", 0, max_chars + 1)
             if boundary < max_chars // 2:
                 break
-            yield pending[:boundary].strip()
+            yield from emit(pending[:boundary].strip())
             pending = pending[boundary:].lstrip()
     if pending.strip():
-        yield pending.strip()
+        for fragment in split_long_piece(pending.strip()):
+            yield from emit(fragment)
+    if grouped:
+        yield grouped
 
 
 def pcm16_bytes(samples: np.ndarray) -> bytes:
@@ -246,14 +274,20 @@ class WavWriter:
                                                  dir=target_dir)
             os.close(descriptor)
             self.path = Path(name)
+            self.path.unlink()
         else:
             self.path = Path(output_path).expanduser().resolve()
-            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
-            os.close(descriptor)
+            if self.path.exists():
+                raise FileExistsError(self.path)
+        descriptor, working_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.", suffix=".pending", dir=self.path.parent
+        )
+        os.close(descriptor)
+        self._working_path = Path(working_name)
         self._closed = False
         try:
             self._file = sf.SoundFile(
-                self.path,
+                self._working_path,
                 mode="w",
                 samplerate=SAMPLE_RATE,
                 channels=1,
@@ -261,7 +295,7 @@ class WavWriter:
                 subtype="PCM_16",
             )
         except Exception:
-            self.path.unlink(missing_ok=True)
+            self._working_path.unlink(missing_ok=True)
             raise
 
     def write(self, samples: np.ndarray) -> None:
@@ -271,9 +305,17 @@ class WavWriter:
         if not self._closed:
             self._file.close()
             self._closed = True
+            try:
+                os.link(self._working_path, self.path)
+            except Exception:
+                self._working_path.unlink(missing_ok=True)
+                raise
+            self._working_path.unlink(missing_ok=True)
 
     def discard(self) -> None:
-        try:
-            self.close()
-        finally:
-            self.path.unlink(missing_ok=True)
+        if not self._closed:
+            try:
+                self._file.close()
+            finally:
+                self._closed = True
+        self._working_path.unlink(missing_ok=True)

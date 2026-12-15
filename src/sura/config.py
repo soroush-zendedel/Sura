@@ -25,6 +25,12 @@ class AppConfig:
     cpu_threads: int = 6
     cpu_codec_threads: int = 6
     cpu_stream_frames: int = 4
+    segment_max_chars: int = 180
+    batch_cpu_threads: int | None = None
+    batch_cpu_codec_threads: int | None = None
+    batch_cpu_stream_frames: int | None = None
+    save_audio: bool = True
+    save_text: bool = True
     llm_provider: str | None = None
     llm_base_url: str | None = None
     llm_model: str | None = None
@@ -41,6 +47,17 @@ class AppConfig:
         return values
 
 
+def _boolean(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    normalized = str(value).strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off"):
+        return False
+    raise ValueError("expected a boolean (true/false)")
+
+
 _FIELDS = {
     "host": ("server", "host", "SURA_HOST", str, "127.0.0.1"),
     "port": ("server", "port", "SURA_PORT", int, 3333),
@@ -52,6 +69,12 @@ _FIELDS = {
     "cpu_threads": ("tts", "cpu_threads", "QWEN_CPU_THREADS", int, 6),
     "cpu_codec_threads": ("tts", "cpu_codec_threads", "QWEN_CPU_CODEC_THREADS", int, 6),
     "cpu_stream_frames": ("tts", "cpu_stream_frames", "QWEN_CPU_STREAM_FRAMES", int, 4),
+    "segment_max_chars": ("tts", "segment_max_chars", "SURA_SEGMENT_MAX_CHARS", int, 180),
+    "batch_cpu_threads": ("tts.batch", "cpu_threads", "SURA_BATCH_CPU_THREADS", int, None),
+    "batch_cpu_codec_threads": ("tts.batch", "cpu_codec_threads", "SURA_BATCH_CPU_CODEC_THREADS", int, None),
+    "batch_cpu_stream_frames": ("tts.batch", "cpu_stream_frames", "SURA_BATCH_CPU_STREAM_FRAMES", int, None),
+    "save_audio": ("tts", "save_audio", "SURA_SAVE_AUDIO", _boolean, True),
+    "save_text": ("tts", "save_text", "SURA_SAVE_TEXT", _boolean, True),
     "llm_provider": ("llm", "provider", "SURA_LLM_PROVIDER", str, None),
     "llm_base_url": ("llm", "base_url", "SURA_LLM_URL", str, None),
     "llm_model": ("llm", "model", "SURA_LLM_MODEL", str, None),
@@ -79,24 +102,31 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
             raise ConfigError(f"cannot read config file {path}: {exc}") from exc
         except tomllib.TOMLDecodeError as exc:
             raise ConfigError(f"invalid TOML config file {path}: {exc}") from exc
-        unknown_sections = set(file_data) - set(_ALLOWED_KEYS)
+        root_sections = {section.split(".", 1)[0] for section in _ALLOWED_KEYS}
+        unknown_sections = set(file_data) - root_sections
         if unknown_sections:
             raise ConfigError("unknown config section(s): " + ", ".join(sorted(unknown_sections)))
         for section, table in file_data.items():
             if not isinstance(table, dict):
                 raise ConfigError(f"config section [{section}] must be a table")
-            unknown_keys = set(table) - _ALLOWED_KEYS[section]
-            if unknown_keys:
-                raise ConfigError(
-                    f"unknown setting(s) in [{section}]: " + ", ".join(sorted(unknown_keys))
-                )
+            for key, value in table.items():
+                full_section = f"{section}.{key}" if isinstance(value, dict) else section
+                if isinstance(value, dict):
+                    unknown_keys = set(value) - _ALLOWED_KEYS.get(full_section, set())
+                else:
+                    unknown_keys = {key} - _ALLOWED_KEYS.get(full_section, set())
+                if unknown_keys:
+                    raise ConfigError(f"unknown setting(s) in [{full_section}]: " +
+                                      ", ".join(sorted(unknown_keys)))
 
     cli = overrides or {}
     values: dict[str, Any] = {}
     for name, (section, file_key, env_key, converter, default) in _FIELDS.items():
         raw = default
         source = "default"
-        table = file_data.get(section, {})
+        table: Any = file_data
+        for part in section.split("."):
+            table = table.get(part, {}) if isinstance(table, dict) else {}
         if not isinstance(table, dict):
             raise ConfigError(f"config section [{section}] must be a table")
         if file_key in table:
@@ -130,6 +160,12 @@ def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -
         raise ConfigError("tts.cpu_codec_threads must be zero (automatic) or a positive integer")
     if config.cpu_stream_frames < 0:
         raise ConfigError("tts.cpu_stream_frames must be zero (automatic) or a positive integer")
+    if config.segment_max_chars < 40:
+        raise ConfigError("tts.segment_max_chars must be at least 40 characters")
+    for key in ("batch_cpu_threads", "batch_cpu_codec_threads", "batch_cpu_stream_frames"):
+        value = getattr(config, key)
+        if value is not None and value < 0:
+            raise ConfigError(f"tts.batch.{key.removeprefix('batch_')} must be zero or a positive integer")
     if config.llm_provider not in (None, "llama_cpp", "ollama"):
         raise ConfigError("llm.provider must be 'llama_cpp' or 'ollama'")
     if require_runtime_paths:

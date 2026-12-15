@@ -20,6 +20,17 @@ The Qwen native CPU runtime supports the platform and CPU requirements
 documented by its wheel. Audio travels over the Sura WebSocket connection;
 Sura does not need a local audio device.
 
+## GitHub package builds
+
+The `Build Python package` GitHub Actions workflow runs for pushes and pull
+requests targeting `main`, and can be started manually. It installs the
+project, runs the focused test suite once, builds a wheel and source
+distribution, then uploads both as a workflow artifact for 14 days. Download
+the artifacts from the completed workflow run in the repository's Actions
+tab. This workflow only builds artifacts; it does not publish to PyPI or
+create a GitHub Release. Any future PyPI publication must follow
+[`docs/releasing.md`](docs/releasing.md) and the release guard.
+
 ## Configure and run
 
 Run `sura` to start the WebSocket server. Sura listens on loopback at port
@@ -36,16 +47,50 @@ sura --show-config
 sura
 ```
 
+On Linux, use `--background` to detach the WebSocket server. Sura writes its
+PID and combined output log to `.sura-runtime/sura.pid` and
+`.sura-runtime/sura.log` under the current directory. Run `sura --status` from
+that directory to see whether it is running and print the latest 20 log lines.
+Use `sura --stop` there to stop it; the model is unloaded when the process
+exits. The runtime directory is ignored by Git. Follow the full log with
+`tail -f .sura-runtime/sura.log`.
+One-shot command history is stored separately in `.sura-runtime/cli.jsonl`.
+It records timestamps, mode, configured provider/model for prompt mode,
+elapsed time, output selection, and success or failure. It does not record
+prompt text, generated text, or exception messages. `sura --status` shows the
+latest one-shot history entries as well as the background server log.
+
+```bash
+sura --background
+sura --status
+tail -f .sura-runtime/sura.log
+sura --stop
+```
+
 Environment variables can be set by the OS or shell before Sura is installed
 or launched. Supported names include `SURA_HOST`, `SURA_PORT`,
 `QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
 `VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, `QWEN_CPU_THREADS`,
-`QWEN_CPU_CODEC_THREADS`, and `QWEN_CPU_STREAM_FRAMES`. Relative paths in TOML
+`QWEN_CPU_CODEC_THREADS`, `QWEN_CPU_STREAM_FRAMES`, `SURA_SEGMENT_MAX_CHARS`,
+`SURA_SAVE_AUDIO`, and `SURA_SAVE_TEXT`. Relative paths in TOML
 are resolved from that file's directory; environment and CLI
 paths are resolved from the working directory. If required model or voice
-paths are still missing in an interactive terminal, Sura asks for them once
-and saves the completed settings to `./sura.toml` (or to the path selected by
-`--config` or `SURA_CONFIG`). Later commands reuse those saved paths.
+paths are still missing in an interactive terminal, Sura explains which file
+is needed, shows a filename/path example, and asks for its location. If no
+config exists, this starts first-run setup; Sura saves the completed settings
+to `./sura.toml` (or to the path selected by `--config` or `SURA_CONFIG`).
+Later commands reuse those saved paths. In a non-interactive terminal, Sura
+prints the missing setting names and how to provide them instead of waiting
+for input.
+`segment_max_chars` (environment: `SURA_SEGMENT_MAX_CHARS`, CLI:
+`--segment-max-chars`) controls the approximate text size grouped into one
+native synthesis segment. The default is 180 characters. Larger values let
+long unpunctuated text segments grow before Sura splits them; sentence
+punctuation still creates segment boundaries. Audio duration is not exact:
+speaking rate, punctuation, and language affect it. Compare settings such as
+180, 360, and 540 on the same text and machine. WebSocket mode continues to
+synthesize completed sentences as they arrive, to preserve prompt audio
+delivery; it does not wait to combine several short sentences.
 Alternatively, `sura setup` collects the paths and saves them before the first
 run. The setup command does not bundle model files. `sura --show-config` prints effective
 settings without loading models and redacts the reference transcript.
@@ -54,15 +99,63 @@ settings without loading models and redacts the reference transcript.
 
 Use `sura say` for direct text-to-speech or a UTF-8 text file. It generates a
 uniquely named WAV in the current directory; use `--output` to choose a
-specific path. Use a bare quoted prompt to ask a configured LLM; Sura prints
-the response as it arrives and feeds sentence chunks into Qwen while saving
-the generated speech to WAV.
+specific path. Use a bare quoted prompt to ask a configured LLM; Sura first
+asks that model for a short title, then uses a sanitized title as the WAV
+filename (adding a number if the name already exists). Title generation is a
+separate request and its text is never spoken. If title generation fails, Sura
+uses the timestamp filename. You can still override the filename with
+`--output`. Sura prints the response as it arrives and feeds sentence chunks
+into Qwen while saving the generated speech to WAV.
+
+One-shot commands save both outputs by default: a WAV and a matching `.txt`
+file containing the exact text sent to speech synthesis. Set `[tts].save_audio`
+or `[tts].save_text` to `false` in TOML, or set `SURA_SAVE_AUDIO=false` or
+`SURA_SAVE_TEXT=false`, to disable either output. For one command, use
+`--no-save-audio` or `--no-save-text`. Supplying `--output` explicitly saves
+audio even if the config disables default audio saving; `--output` cannot be
+combined with `--no-save-audio`. Transcript text may be private, so disable
+text saving when it should not be written to disk.
+
+For a complete LLM answer as one TTS utterance, add `--batch`. Sura waits for
+the LLM to finish before synthesis, then sends the complete response in one
+native call rather than splitting at sentence boundaries. It prints simple
+collection and frame-count progress, saves one WAV and transcript, and plays
+the finished WAV after generation when playback is enabled. This can take
+longer before any audio is heard and very long responses may exceed the
+selected model/runtime's practical input limits. Without `--batch`, Sura
+continues synthesizing and playing sentence segments as response text arrives.
+Batch synthesis can use separate CPU settings in TOML:
+
+```toml
+[tts.batch]
+cpu_threads = 8
+cpu_codec_threads = 8
+cpu_stream_frames = 4
+```
+
+Each value is optional and inherits the matching `[tts]` setting when omitted.
+Environment overrides are `SURA_BATCH_CPU_THREADS`,
+`SURA_BATCH_CPU_CODEC_THREADS`, and `SURA_BATCH_CPU_STREAM_FRAMES`. These tune
+CPU work and native buffering for batch runs; model and voice paths remain
+shared, so the model's baseline memory footprint is also shared. Batch mode
+keeps generated answer text off the terminal and reports progress, then prints
+the paths to the finished audio and transcript. Combine `--batch --background`
+to run batch synthesis detached without playing the audio. The command prints
+a job ID, expected audio and transcript paths, and log path; follow progress
+with the shown `tail -f` command. The title is requested before detaching so
+the exact output paths can be reported. `--background` by itself continues to
+start the WebSocket server.
+WAV and transcript files are first written as hidden `.pending` files next to
+their final paths, then published under their normal names only after writing
+finishes. Failed synthesis removes the pending WAV and leaves existing files
+untouched.
 
 ```bash
 sura say "Hello there."
 sura say story.txt
 sura say story.txt --output story.wav
 sura "Explain what Docker is"
+sura "Explain what Linux is" --batch
 sura --output docker-explanation.wav "Explain what Docker is"
 ```
 
@@ -91,8 +184,22 @@ Add `[llm].instructions` or set `SURA_LLM_INSTRUCTIONS` to add preferences such
 as tone or pronunciation; these instructions supplement the narrator defaults.
 The `--llm-instructions` option applies extra instructions for one run.
 
-For example, configure llama.cpp with its server URL and the model name it
-serves:
+`model` is the model identifier understood by the configured provider, not a
+Sura TTS setting or a customizable profile. Sura sends it with the prompt; the
+provider uses it to select one of its loaded/available LLMs. Sura does not
+discover servers or choose models for you.
+
+For llama.cpp, set the identifier accepted by that server. If you start
+`llama-server` with `--alias sura-local`, then `sura-local` is the model ID to
+configure. You can ask the running server which IDs it exposes with its
+OpenAI-compatible models endpoint (replace the URL with your configured
+server URL):
+
+```bash
+curl http://127.0.0.1:8080/v1/models
+```
+
+Use the returned model ID in Sura's configuration:
 
 ```toml
 [llm]
@@ -102,8 +209,16 @@ model = "your-model-name"
 ```
 
 For Ollama, use `provider = "ollama"`, its server URL (commonly
-`http://127.0.0.1:11434`), and the installed model name. These examples are
-explicit settings; Sura does not assume or probe those ports.
+`http://127.0.0.1:11434`), and an installed model tag. List available local
+models with:
+
+```bash
+curl http://127.0.0.1:11434/api/tags
+```
+
+Use one of the returned model names/tags for `model`. These URLs are examples;
+Sura does not assume or probe provider ports, and the provider must be running
+and reachable at the URL you explicitly configure.
 
 ## Emotions and accents
 

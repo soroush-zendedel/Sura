@@ -24,6 +24,19 @@ language = "english"
 cpu_threads = 6
 cpu_codec_threads = 6
 cpu_stream_frames = 4
+# Approximate maximum text characters in one native synthesis call. Larger
+# values batch more sentences into each call; actual audio length varies.
+segment_max_chars = 180
+# Save the generated WAV and exact spoken transcript for one-shot CLI commands.
+save_audio = true
+save_text = true
+
+# Optional CPU settings for `sura PROMPT --batch`. Unset values inherit the
+# corresponding [tts] setting above.
+[tts.batch]
+# cpu_threads = 6
+# cpu_codec_threads = 6
+# cpu_stream_frames = 4
 
 # Optional LLM-backed command mode: `sura "Explain what Docker is"`.
 # No provider discovery is performed; configure the exact server and model.
