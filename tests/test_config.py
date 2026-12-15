@@ -14,7 +14,7 @@ class ConfigTests(unittest.TestCase):
         config = load_config(environ={})
         self.assertEqual(config, AppConfig())
         self.assertEqual(config.host, "127.0.0.1")
-        self.assertEqual(config.port, 8765)
+        self.assertEqual(config.port, 3333)
 
     def test_precedence_is_cli_then_environment_then_toml_then_default(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -47,7 +47,7 @@ class ConfigTests(unittest.TestCase):
         with patch.dict("os.environ", {"VOICE_REFERENCE_TEXT": "private transcript"}, clear=True):
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main(["--show-config"]), 0)
-        self.assertIn('"port": 8765', output.getvalue())
+        self.assertIn('"port": 3333', output.getvalue())
         self.assertIn('"voice_reference_text": "<configured>"', output.getvalue())
         self.assertNotIn("private transcript", output.getvalue())
 

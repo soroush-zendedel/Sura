@@ -1,4 +1,4 @@
-"""Portable configuration for the Sura streaming TTS server."""
+"""Portable configuration for the Sura TTS server and CLI."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class AppConfig:
     host: str = "127.0.0.1"
-    port: int = 8765
+    port: int = 3333
     talker_gguf: Path | None = None
     codec_gguf: Path | None = None
     voice_reference_wav: Path | None = None
@@ -35,7 +35,7 @@ class AppConfig:
 
 _FIELDS = {
     "host": ("server", "host", "SURA_HOST", str, "127.0.0.1"),
-    "port": ("server", "port", "SURA_PORT", int, 8765),
+    "port": ("server", "port", "SURA_PORT", int, 3333),
     "talker_gguf": ("tts", "talker_gguf", "QWEN_TALKER_GGUF", Path, None),
     "codec_gguf": ("tts", "codec_gguf", "QWEN_CODEC_GGUF", Path, None),
     "voice_reference_wav": ("tts", "voice_reference_wav", "VOICE_REFERENCE_WAV", Path, None),
@@ -53,6 +53,8 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
     """Merge defaults, TOML, environment, then explicit CLI overrides."""
     env = os.environ if environ is None else environ
     path = config_path or env.get("SURA_CONFIG")
+    if path is None and (Path.cwd() / "sura.toml").is_file():
+        path = Path.cwd() / "sura.toml"
     file_data: dict[str, Any] = {}
     if path:
         try:

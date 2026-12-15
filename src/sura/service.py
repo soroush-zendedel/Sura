@@ -12,7 +12,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any
 
-from .speech import SAMPLE_RATE, QwenSpeech, pcm16_bytes, sentence_fragments
+from .speech import SAMPLE_RATE, QwenSpeech, WavWriter, pcm16_bytes, sentence_fragments
 
 
 logger = logging.getLogger("sura")
@@ -32,6 +32,8 @@ class _Turn:
     thread: threading.Thread | None = None
     done: asyncio.Future | None = None
     lock_acquired: bool = True
+    one_shot: bool = False
+    save_wav: bool = False
     pending_bytes: int = 0
     text_lock: threading.Lock = dataclass_field(default_factory=threading.Lock)
 
@@ -57,6 +59,12 @@ class SpeechWebSocketServer:
         loop = asyncio.get_running_loop()
         current: _Turn | None = None
         used_turn_ids: set[str] = set()
+
+        def finish_turn(turn: _Turn) -> None:
+            nonlocal current
+            if current is turn:
+                current = None
+
         request = getattr(websocket, "request", None)
         path = getattr(request, "path", "/v1/stream")
         if path != "/v1/stream":
@@ -79,11 +87,22 @@ class SpeechWebSocketServer:
                     continue
                 kind = message.get("type")
 
-                if kind == "start":
+                if kind in ("start", "synthesize"):
                     turn_id = message.get("turn_id")
+                    one_shot_text = message.get("text") if kind == "synthesize" else None
+                    save_wav = message.get("save_wav", kind == "synthesize")
                     if not isinstance(turn_id, str) or not turn_id.strip() or len(turn_id) > 128:
                         await self._event(outgoing, None, {"type": "error", "code": "invalid_turn_id",
-                                                           "message": "start requires a turn_id up to 128 characters"})
+                                                           "message": "turn requests require a turn_id up to 128 characters"})
+                    elif not isinstance(save_wav, bool):
+                        await self._event(outgoing, None, {"type": "error", "code": "invalid_save_option",
+                                                           "message": "save_wav must be true or false"})
+                    elif kind == "synthesize" and (not isinstance(one_shot_text, str) or not one_shot_text.strip()):
+                        await self._event(outgoing, None, {"type": "error", "code": "invalid_text",
+                                                           "message": "synthesize requires a non-empty text field"})
+                    elif kind == "synthesize" and len(one_shot_text.encode("utf-8")) > MAX_TEXT_BUFFER_BYTES:
+                        await self._event(outgoing, None, {"type": "error", "code": "text_too_large",
+                                                           "message": "one-shot text exceeds Sura's 64 KiB limit"})
                     elif current is not None:
                         await self._event(outgoing, None, {"type": "error", "code": "turn_active",
                                                            "message": "stop or end the active turn before starting another"})
@@ -96,9 +115,18 @@ class SpeechWebSocketServer:
                     else:
                         used_turn_ids.add(turn_id)
                         state = _Turn(turn_id, queue.Queue(MAX_TEXT_QUEUE), threading.Event(),
-                                      threading.Event())
+                                      threading.Event(), one_shot=kind == "synthesize",
+                                      save_wav=save_wav)
+                        if kind == "synthesize":
+                            state.text.put_nowait(one_shot_text)
+                            state.pending_bytes = len(one_shot_text.encode("utf-8"))
+                            state.input_done.set()
                         current = state
-                        await self._event(outgoing, turn_id, {"type": "turn_started", "turn_id": turn_id})
+                        await self._event(outgoing, turn_id, {
+                            "type": "turn_started", "turn_id": turn_id,
+                            "mode": "one-shot" if kind == "synthesize" else "stream",
+                            "save_wav": save_wav,
+                        })
                         state.done = loop.create_future()
                         state.thread = threading.Thread(
                             target=self._run_worker,
@@ -106,7 +134,9 @@ class SpeechWebSocketServer:
                             name=f"sura-tts-{turn_id}",
                             daemon=True,
                         )
-                        state.task = asyncio.create_task(self._wait_worker(state))
+                        state.task = asyncio.create_task(
+                            self._wait_worker(state, outgoing, finish_turn)
+                        )
                         state.thread.start()
                     continue
 
@@ -119,7 +149,11 @@ class SpeechWebSocketServer:
 
                     if kind == "text":
                         text = message.get("text")
-                        if not isinstance(text, str):
+                        if current.input_done.is_set():
+                            await self._event(outgoing, current.turn_id,
+                                              {"type": "error", "code": "turn_ending",
+                                               "message": "no more text is accepted after end"})
+                        elif not isinstance(text, str):
                             await self._event(outgoing, current.turn_id,
                                               {"type": "error", "code": "invalid_text",
                                                "message": "text messages require a string text field"})
@@ -140,8 +174,7 @@ class SpeechWebSocketServer:
                         continue
 
                     if kind == "end":
-                        await self._finish_turn(current, outgoing, stopped=False)
-                        current = None
+                        current.input_done.set()
                     else:
                         await self._finish_turn(current, outgoing, stopped=True)
                         current = None
@@ -149,7 +182,7 @@ class SpeechWebSocketServer:
 
                 await self._event(outgoing, current.turn_id if current else None,
                                   {"type": "error", "code": "unknown_message",
-                                   "message": "message type must be start, text, end, or stop"})
+                                   "message": "message type must be synthesize, start, text, end, or stop"})
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -185,7 +218,10 @@ class SpeechWebSocketServer:
 
     def _synthesize(self, turn: _Turn, loop: asyncio.AbstractEventLoop,
                     outgoing: asyncio.Queue[_Outbound | None]) -> None:
+        wav_writer = None
         try:
+            if turn.save_wav:
+                wav_writer = WavWriter()
             chunks = self._text_chunks(turn)
             for sentence in sentence_fragments(chunks):
                 if turn.cancellation.is_set():
@@ -195,6 +231,8 @@ class SpeechWebSocketServer:
                     for frame in frames:
                         if turn.cancellation.is_set():
                             return
+                        if wav_writer is not None:
+                            wav_writer.write(frame)
                         if not self._put_from_thread(
                             loop, outgoing,
                             _Outbound(turn.turn_id, pcm16_bytes(frame), turn.cancellation),
@@ -205,14 +243,24 @@ class SpeechWebSocketServer:
                     close = getattr(frames, "close", None)
                     if close is not None:
                         close()
-            if not turn.cancellation.is_set():
+            if not turn.cancellation.is_set() and wav_writer is not None:
+                wav_writer.close()
+                if turn.cancellation.is_set():
+                    wav_writer.discard()
+                    wav_writer = None
+                    return
                 self._put_from_thread(
                     loop, outgoing,
-                    _Outbound(turn.turn_id, json.dumps({"type": "turn_ended",
-                                                        "turn_id": turn.turn_id})),
+                    _Outbound(turn.turn_id, json.dumps({"type": "audio_saved",
+                                                        "turn_id": turn.turn_id,
+                                                        "filename": wav_writer.path.name})),
                     turn.cancellation,
                 )
+                wav_writer = None
         except Exception as exc:
+            if wav_writer is not None:
+                with contextlib.suppress(Exception):
+                    wav_writer.discard()
             if not turn.cancellation.is_set():
                 self._put_from_thread(
                     loop, outgoing,
@@ -220,6 +268,10 @@ class SpeechWebSocketServer:
                                                         "code": "synthesis_failed", "message": str(exc)})),
                     turn.cancellation,
                 )
+        finally:
+            if wav_writer is not None:
+                with contextlib.suppress(Exception):
+                    wav_writer.discard()
 
     def _run_worker(self, turn: _Turn, loop: asyncio.AbstractEventLoop,
                     outgoing: asyncio.Queue[_Outbound | None]) -> None:
@@ -235,12 +287,17 @@ class SpeechWebSocketServer:
         if not future.done():
             future.set_result(None)
 
-    @staticmethod
-    async def _wait_worker(turn: _Turn) -> None:
+    async def _wait_worker(self, turn: _Turn,
+                           outgoing: asyncio.Queue[_Outbound | None], on_complete) -> None:
         if turn.done is not None:
             await turn.done
         if turn.thread is not None:
             turn.thread.join()
+        if not turn.cancellation.is_set():
+            await self._event(outgoing, turn.turn_id,
+                              {"type": "turn_ended", "turn_id": turn.turn_id})
+        self._release_engine(turn)
+        on_complete(turn)
 
     @staticmethod
     def _text_chunks(turn: _Turn):

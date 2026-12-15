@@ -21,50 +21,50 @@ Sura does not need a local audio device.
 
 ## Configure and run
 
-Set paths to the Qwen talker and codec GGUFs and your own reference WAV. Sura
-listens on loopback at port 8765 by default. No machine-specific paths are
-embedded in the code.
+Run `sura` to start the WebSocket server. Sura listens on loopback at port
+3333 by default. It reads OS environment variables at startup and automatically
+loads `./sura.toml` when that file exists. Pass `--config path.toml` to select
+a different file. Settings take precedence in this order: command-line options,
+environment variables, TOML, then built-in defaults.
 
 ```bash
-cat > sura.toml <<'EOF'
-[server]
-host = "127.0.0.1"
-port = 8765
-
-[tts]
-runtime = "qwen-cpu"
-talker_gguf = "/path/to/qwen-talker.gguf"
-codec_gguf = "/path/to/qwen-codec.gguf"
-voice_reference_wav = "/path/to/your-voice.wav"
-# Optional; use the exact words spoken in the reference recording.
-# voice_reference_text = "Words spoken in the recording."
-language = "english"
-cpu_threads = 0
-
-[audio]
-# Optional output device index. Omit to use the system default.
-# device_index = 0
-EOF
-
-sura --config sura.toml --show-config
-sura --config sura.toml
+cp sura.example.toml sura.toml
+# Edit sura.toml and replace the example model and reference-audio paths.
+sura --show-config
+sura
 ```
 
-Configuration precedence is command-line options, environment variables, the
-selected TOML file, then built-in defaults. Set `SURA_CONFIG` to select a TOML
-file without `--config`. `sura --show-config` prints effective settings
-without loading models; it redacts the reference transcript. Available
-environment variables include `SURA_HOST`, `SURA_PORT`, `QWEN_TALKER_GGUF`,
-`QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`, `VOICE_REFERENCE_TEXT`,
-`VOICE_LANGUAGE`, and `QWEN_CPU_THREADS`. Relative paths in TOML are resolved
-from that file's directory; environment and CLI paths are resolved from the
-working directory. Use `sura --help` for overrides.
+Environment variables can be set by the OS or shell before Sura is installed
+or launched. Supported names include `SURA_HOST`, `SURA_PORT`,
+`QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
+`VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, and `QWEN_CPU_THREADS`. Relative
+paths in TOML are resolved from that file's directory; environment and CLI
+paths are resolved from the working directory. If required model or voice
+paths are still missing in an interactive terminal, Sura asks for them.
+`sura setup` collects the paths and saves them to `./sura.toml`. The setup
+command does not bundle model files. `sura --show-config` prints effective
+settings without loading models and redacts the reference transcript.
 
-## Text and audio stream protocol
+## One-shot WAV generation
 
-Connect to `ws://127.0.0.1:8765/v1/stream`. Sura sends a `ready` JSON message
-when connected; it does not synthesize while waiting. The LLM client starts a
-turn, sends text chunks as they arrive, then ends the turn:
+Pass text directly or give Sura a UTF-8 text file. It generates a uniquely
+named WAV in the current directory; use `--output` to choose a specific path.
+
+```bash
+sura "Hello there."
+sura story.txt
+sura story.txt --output story.wav
+```
+
+The command uses the same environment variables and TOML settings as the
+server. It loads the local Qwen CPU runtime directly and does not start a
+WebSocket server for one-shot synthesis.
+
+## Text and audio protocol
+
+Connect to `ws://127.0.0.1:3333/v1/stream`. Sura sends a `ready` JSON message
+when connected; it does not synthesize while waiting. An LLM client can start
+a streaming turn, send text chunks as they arrive, then end the turn:
 
 ```json
 {"type":"start","turn_id":"turn-1"}
@@ -81,6 +81,22 @@ acknowledgement. Only one turn can use the CPU TTS runtime at a time.
 An LLM client can keep its WebSocket open while it waits for text or starts a
 new turn. Sura never launches or manages the LLM.
 
+For complete text that is already available, send a one-shot `synthesize`
+request instead. By default, Sura streams the PCM frames and saves a WAV in
+the directory where the Sura server process was started. The filename is
+unique (`sura-<timestamp>-<random>.wav`); the `audio_saved` response gives its
+basename. Set `save_wav` to `false` to skip saving, or set it to `true` on a
+streaming `start` request to save that turn too. Stopped or failed turns do not
+leave partial WAV files.
+
+```json
+{"type":"synthesize","turn_id":"sentence-1","text":"Hello there.","save_wav":true}
+```
+
+Sura returns `turn_started`, binary PCM audio frames, `audio_saved`, and then
+`turn_ended`. It accepts another request on the same connection after that
+turn ends. One-shot text is limited to 64 KiB.
+
 ```bash
 python - <<'PY'
 import asyncio
@@ -88,17 +104,19 @@ import json
 import websockets
 
 async def send_text():
-    async with websockets.connect("ws://127.0.0.1:8765/v1/stream") as ws:
+    async with websockets.connect("ws://127.0.0.1:3333/v1/stream") as ws:
         print(await ws.recv())  # ready message
-        await ws.send(json.dumps({"type": "start", "turn_id": "turn-1"}))
-        await ws.send(json.dumps({"type": "text", "turn_id": "turn-1", "text": "Hello."}))
-        await ws.send(json.dumps({"type": "end", "turn_id": "turn-1"}))
+        await ws.send(json.dumps({"type": "synthesize", "turn_id": "turn-1", "text": "Hello."}))
         while True:
             message = await ws.recv()
             if isinstance(message, bytes):
                 print("received audio frame:", len(message), "bytes")
-            elif json.loads(message).get("type") == "turn_ended":
-                break
+            else:
+                event = json.loads(message)
+                if event.get("type") == "audio_saved":
+                    print("saved:", event["filename"])
+                elif event.get("type") == "turn_ended":
+                    break
 
 asyncio.run(send_text())
 PY

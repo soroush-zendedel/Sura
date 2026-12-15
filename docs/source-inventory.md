@@ -4,7 +4,8 @@
 
 | Path | Purpose |
 | --- | --- |
-| `src/sura/` | Sura's Python application: incoming WebSocket text, turn control, sentence chunking, CPU Qwen inference, and PCM streaming. |
+| `src/sura/` | Sura's Python CLI and service: config/setup, direct one-shot WAV output, incoming WebSocket text, turn control, CPU Qwen inference, and PCM streaming. |
+| `sura.example.toml` | Documented starter config; copy it to the ignored local `sura.toml` and set local model and voice paths. |
 | `tests/` | Focused Python tests. Audio recordings do not belong here. |
 | `tools/emotion_voice_fixtures.py` | Lists local emotion voice samples from the catalog. |
 | `test-assets/voices/emotions/README.md`, `catalog.json` | Documents the local fixture layout. Recordings are ignored and excluded from source archives. |
@@ -23,8 +24,8 @@
 
 The source tree contains the Sura application, its focused tests and tools,
 packaging files, documentation, and licensing notices. Sura accepts text over
-WebSocket and uses the CPU-only Qwen GGUF runtime. It does not bundle model
-weights, voice recordings, an LLM, or development environments.
+WebSocket or CLI and uses the CPU-only Qwen GGUF runtime. It does not bundle
+model weights, voice recordings, an LLM, or development environments.
 
 ## Verification
 

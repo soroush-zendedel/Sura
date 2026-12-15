@@ -105,6 +105,10 @@ return audio over a duplex connection. Sura owns the speech stream and turn
 lifecycle only.
 
 - [x] Define a WebSocket protocol with start, text, end, stop, and turn IDs.
+- [x] Accept complete text in one request and optionally save its audio as a
+  uniquely named WAV in the server's current working directory.
+- [x] Start with portable defaults, load environment/TOML settings, and offer
+  interactive setup plus direct text and text-file WAV commands.
 - [x] Keep connections idle without synthesizing until a client starts a turn
   and sends text.
 - [x] Return bounded mono PCM16 audio frames over the same connection.
@@ -115,9 +119,9 @@ lifecycle only.
 - [x] Remove LLM endpoint discovery and generation from Sura.
 - [x] Add mocked protocol, idle, stop, and restart tests; document client use.
 
-**Acceptance:** a client can stream text, receive ordered PCM frames, stop a
-turn, and start a fresh turn without a live LLM or model. The focused offline
-suite passes 15 tests:
+**Acceptance:** a client can stream text or submit a complete sentence, receive
+ordered PCM frames, optionally save a WAV, stop a turn, and start a fresh turn
+without a live LLM or model. The focused offline suite passes 17 tests:
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
 The protocol handler is covered with a mocked WebSocket. The available local
 environment does not have the declared `websockets` dependency, so binding a

@@ -1,0 +1,24 @@
+# Example Sura configuration.
+# Copy this file to sura.toml, then replace the example model and voice paths.
+# Relative paths are resolved from the directory containing this TOML file.
+# The model weights and voice recording stay local; Sura does not bundle them.
+
+[server]
+# Address for the local WebSocket service.
+host = "127.0.0.1"
+# Default Sura port. Override with SURA_PORT or the --port option.
+port = 3333
+
+[tts]
+# Required: path to the Qwen talker model in GGUF format.
+talker_gguf = "/path/to/qwen-talker.gguf"
+# Required: path to the Qwen codec model in GGUF format.
+codec_gguf = "/path/to/qwen-codec.gguf"
+# Required: WAV recording used as the voice reference.
+voice_reference_wav = "/path/to/your-reference-voice.wav"
+# Optional: exact words spoken in the reference recording.
+voice_reference_text = ""
+# Language used for synthesis, for example "english".
+language = "english"
+# Zero lets the CPU runtime choose; set a positive number to limit CPU threads.
+cpu_threads = 0

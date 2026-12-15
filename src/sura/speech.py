@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 from typing import Iterator
@@ -94,3 +97,47 @@ def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180) -> Iterat
 def pcm16_bytes(samples: np.ndarray) -> bytes:
     """Encode a normalized mono float frame as little-endian PCM16."""
     return (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
+class WavWriter:
+    """Stream generated float frames into a unique mono PCM16 WAV file."""
+
+    def __init__(self, directory: Path | None = None, *, output_path: Path | None = None):
+        if output_path is None:
+            target_dir = Path(directory) if directory is not None else Path.cwd()
+            stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
+            descriptor, name = tempfile.mkstemp(prefix=f"sura-{stamp}-", suffix=".wav",
+                                                 dir=target_dir)
+            os.close(descriptor)
+            self.path = Path(name)
+        else:
+            self.path = Path(output_path).expanduser().resolve()
+            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+            os.close(descriptor)
+        self._closed = False
+        try:
+            self._file = sf.SoundFile(
+                self.path,
+                mode="w",
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                format="WAV",
+                subtype="PCM_16",
+            )
+        except Exception:
+            self.path.unlink(missing_ok=True)
+            raise
+
+    def write(self, samples: np.ndarray) -> None:
+        self._file.write(np.asarray(samples, dtype=np.float32))
+
+    def close(self) -> None:
+        if not self._closed:
+            self._file.close()
+            self._closed = True
+
+    def discard(self) -> None:
+        try:
+            self.close()
+        finally:
+            self.path.unlink(missing_ok=True)

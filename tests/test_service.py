@@ -1,11 +1,16 @@
 import asyncio
 import json
+import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
+import soundfile as sf
 
 from sura.service import SpeechWebSocketServer
+from sura.speech import WavWriter
 
 
 class FakeWebSocket:
@@ -128,6 +133,60 @@ class SpeechServiceTests(unittest.IsolatedAsyncioTestCase):
                               and json.loads(item).get("turn_id") == "new")
         self.assertFalse(any(isinstance(item, bytes) for item in between_turns[:first_new_turn]))
         self.assertEqual(speech.started, ["Old turn.", "New turn."])
+
+    async def test_one_shot_synthesizes_saves_unique_wavs_and_accepts_next_request(self):
+        speech = FakeSpeech()
+        websocket = FakeWebSocket()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch("sura.service.WavWriter", lambda: WavWriter(Path(temp_dir))):
+                handler = asyncio.create_task(SpeechWebSocketServer(speech).handler(websocket))
+                await websocket.wait_for(lambda sent: any(
+                    isinstance(item, str) and json.loads(item).get("type") == "ready"
+                    for item in sent
+                ))
+                for turn_id, text in (("one", "First."), ("two", "Second.")):
+                    await websocket.feed({"type": "synthesize", "turn_id": turn_id, "text": text})
+                    await websocket.wait_for(lambda sent, turn_id=turn_id: any(
+                        isinstance(item, str)
+                        and json.loads(item).get("type") == "turn_ended"
+                        and json.loads(item).get("turn_id") == turn_id
+                        for item in sent
+                    ))
+                await websocket.close_input()
+                await handler
+
+            saved_events = [event for event in websocket.events() if event.get("type") == "audio_saved"]
+            self.assertEqual(len(saved_events), 2)
+            self.assertNotEqual(saved_events[0]["filename"], saved_events[1]["filename"])
+            for event in saved_events:
+                path = Path(temp_dir) / event["filename"]
+                info = sf.info(path)
+                self.assertEqual(info.samplerate, 24000)
+                self.assertEqual(info.channels, 1)
+                self.assertEqual(info.subtype, "PCM_16")
+        self.assertEqual(speech.started, ["First.", "Second."])
+
+    async def test_stopping_saved_stream_discards_partial_wav(self):
+        speech = FakeSpeech()
+        websocket = FakeWebSocket()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch("sura.service.WavWriter", lambda: WavWriter(Path(temp_dir))):
+                handler = asyncio.create_task(SpeechWebSocketServer(speech).handler(websocket))
+                await websocket.wait_for(lambda sent: any(
+                    isinstance(item, str) and json.loads(item).get("type") == "ready"
+                    for item in sent
+                ))
+                await websocket.feed({"type": "start", "turn_id": "saved", "save_wav": True})
+                await websocket.feed({"type": "text", "turn_id": "saved", "text": "Partial."})
+                await websocket.wait_for(lambda sent: any(isinstance(item, bytes) for item in sent))
+                await websocket.feed({"type": "stop", "turn_id": "saved"})
+                await websocket.wait_for(lambda sent: any(
+                    isinstance(item, str) and json.loads(item).get("type") == "turn_stopped"
+                    for item in sent
+                ))
+                await websocket.close_input()
+                await handler
+            self.assertEqual(list(Path(temp_dir).glob("*.wav")), [])
 
     async def test_malformed_messages_return_protocol_error(self):
         speech = FakeSpeech()
