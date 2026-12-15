@@ -3,10 +3,11 @@
 ## Goal
 
 Build Sura as a minimal, GitHub-ready CPU text-to-speech middleware service in
-Python that can later be rewritten in Go. An external LLM pushes streamed
+Python that can later be rewritten in Go. An external LLM can push streamed
 text to Sura; Sura returns CPU Qwen TTS audio and supports stopping individual
-turns. Sura does not prompt, discover, or manage an LLM. The application must
-not depend on this checkout's symlinks or hardcoded machine paths.
+turns. The CLI also offers optional adapters for configured llama.cpp and
+Ollama endpoints. Sura never discovers LLM servers or depends on checkout
+symlinks or hardcoded machine paths.
 
 The source repository should contain only the code, configuration, docs, and
 small focused tests needed to build and use this application. Keep the user's
@@ -107,6 +108,8 @@ lifecycle only.
 - [x] Define a WebSocket protocol with start, text, end, stop, and turn IDs.
 - [x] Accept complete text in one request and optionally save its audio as a
   uniquely named WAV in the server's current working directory.
+- [x] Add direct `sura say` and configured LLM prompt CLI modes; stream
+  generated response text into Qwen without endpoint discovery.
 - [x] Start with portable defaults, load environment/TOML settings, and offer
   interactive setup plus direct text and text-file WAV commands.
 - [x] Keep connections idle without synthesizing until a client starts a turn
@@ -119,9 +122,11 @@ lifecycle only.
 - [x] Remove LLM endpoint discovery and generation from Sura.
 - [x] Add mocked protocol, idle, stop, and restart tests; document client use.
 
-**Acceptance:** a client can stream text or submit a complete sentence, receive
-ordered PCM frames, optionally save a WAV, stop a turn, and start a fresh turn
-without a live LLM or model. The focused offline suite passes 17 tests:
+**Acceptance:** a WebSocket client can stream text or submit a complete
+sentence, receive ordered PCM frames, optionally save a WAV, stop a turn, and
+start a fresh turn without a live LLM or model. Direct CLI synthesis and
+configured LLM prompt mode are also available. The focused offline suite passed
+17 tests before the CLI LLM adapter was added:
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
 The protocol handler is covered with a mocked WebSocket. The available local
 environment does not have the declared `websockets` dependency, so binding a

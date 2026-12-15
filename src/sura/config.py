@@ -23,6 +23,10 @@ class AppConfig:
     voice_reference_text: str = ""
     language: str = "english"
     cpu_threads: int = 0
+    llm_provider: str | None = None
+    llm_base_url: str | None = None
+    llm_model: str | None = None
+    llm_api_key: str | None = None
 
     def public_dict(self) -> dict[str, Any]:
         values = asdict(self)
@@ -30,6 +34,7 @@ class AppConfig:
             value = values[key]
             values[key] = str(value) if value is not None else None
         values["voice_reference_text"] = "<configured>" if self.voice_reference_text else ""
+        values["llm_api_key"] = "<configured>" if self.llm_api_key else ""
         return values
 
 
@@ -42,6 +47,10 @@ _FIELDS = {
     "voice_reference_text": ("tts", "voice_reference_text", "VOICE_REFERENCE_TEXT", str, ""),
     "language": ("tts", "language", "VOICE_LANGUAGE", str, "english"),
     "cpu_threads": ("tts", "cpu_threads", "QWEN_CPU_THREADS", int, 0),
+    "llm_provider": ("llm", "provider", "SURA_LLM_PROVIDER", str, None),
+    "llm_base_url": ("llm", "base_url", "SURA_LLM_URL", str, None),
+    "llm_model": ("llm", "model", "SURA_LLM_MODEL", str, None),
+    "llm_api_key": ("llm", "api_key", "SURA_LLM_API_KEY", str, None),
 }
 _ALLOWED_KEYS: dict[str, set[str]] = {}
 for _section, _key, _env, _converter, _default in _FIELDS.values():
@@ -111,6 +120,8 @@ def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -
         raise ConfigError("server.port must be between 1 and 65535")
     if config.cpu_threads < 0:
         raise ConfigError("tts.cpu_threads must be zero (automatic) or a positive integer")
+    if config.llm_provider not in (None, "llama_cpp", "ollama"):
+        raise ConfigError("llm.provider must be 'llama_cpp' or 'ollama'")
     if require_runtime_paths:
         missing = [label for label, value in (
             ("tts.talker_gguf / QWEN_TALKER_GGUF", config.talker_gguf),

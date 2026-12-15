@@ -22,3 +22,17 @@ voice_reference_text = ""
 language = "english"
 # Zero lets the CPU runtime choose; set a positive number to limit CPU threads.
 cpu_threads = 0
+
+# Optional LLM-backed command mode: `sura "Explain what Docker is"`.
+# No provider discovery is performed; configure the exact server and model.
+# Set SURA_LLM_API_KEY in the OS environment for authenticated llama.cpp APIs.
+#
+# [llm]
+# provider = "llama_cpp" # or "ollama"
+# base_url = "http://127.0.0.1:8080" # llama.cpp; use its configured server URL
+# model = "your-model-name"
+#
+# Ollama example:
+# provider = "ollama"
+# base_url = "http://127.0.0.1:11434"
+# model = "your-installed-model"

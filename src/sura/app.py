@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import queue
 import sys
+import threading
 from pathlib import Path
 
 from .config import AppConfig, ConfigError, load_config, validate_config
@@ -15,12 +18,29 @@ def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] == "setup":
         return _setup(arguments[1:])
+    one_shot_mode = "ask"
+    one_shot_requested = False
+    if arguments and arguments[0] == "say":
+        one_shot_requested = True
+        one_shot_mode = "say"
+        arguments = arguments[1:]
+    elif arguments and arguments[0] == "ask":
+        one_shot_requested = True
+        arguments = arguments[1:]
 
     parser = argparse.ArgumentParser(
-        description="Run Sura's CPU Qwen TTS server or synthesize text to a WAV file"
+        description=("Run Sura's WebSocket TTS server; ask a configured LLM and speak its "
+                     "response; or use 'sura say TEXT' for direct speech"),
+        epilog=("Examples:\n"
+                "  sura                         Start the WebSocket server\n"
+                "  sura 'Explain Docker'        Ask the configured LLM and speak its answer\n"
+                "  sura say 'Hello there'       Speak supplied text directly\n"
+                "  sura say speech.txt         Speak text from a UTF-8 file\n"
+                "Configure an LLM explicitly in sura.toml or with SURA_LLM_* variables."),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("text_or_file", nargs="?",
-                        help="text to synthesize, or a path to a UTF-8 .txt file")
+                        help="LLM prompt, or text/.txt file after the 'say' command")
     parser.add_argument("--config", type=Path,
                         help="TOML config (default: ./sura.toml if present, or SURA_CONFIG)")
     parser.add_argument("--host")
@@ -32,10 +52,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--language")
     parser.add_argument("--cpu-threads", type=int)
     parser.add_argument("--output", type=Path, help="output WAV path for one-shot synthesis")
+    parser.add_argument("--llm-provider", choices=("llama_cpp", "ollama"),
+                        help="explicit LLM adapter; Sura does not scan for providers")
+    parser.add_argument("--llm-url", help="configured llama.cpp or Ollama server base URL")
+    parser.add_argument("--llm-model", help="model name served by the configured endpoint")
     parser.add_argument("--show-config", action="store_true",
                         help="print effective settings without loading models")
     args = parser.parse_args(arguments)
 
+    if one_shot_requested and args.text_or_file is None:
+        parser.error("provide text after 'say' or a prompt after 'ask'")
     if args.output is not None and args.text_or_file is None:
         parser.error("--output can only be used with text or a .txt input file")
 
@@ -55,7 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         if args.text_or_file is not None:
-            return _synthesize_once(config, args.text_or_file, args.output, parser)
+            return _synthesize_once(config, args.text_or_file, args.output, parser,
+                                    mode=one_shot_mode)
         from .service import run_server
 
         run_server(config)
@@ -77,6 +104,10 @@ def _load(args: argparse.Namespace) -> AppConfig:
         "voice_reference_text": args.voice_text,
         "language": args.language,
         "cpu_threads": args.cpu_threads,
+        "llm_provider": args.llm_provider,
+        "llm_base_url": args.llm_url,
+        "llm_model": args.llm_model,
+        "llm_api_key": None,
     }
     return load_config(config_path=args.config, overrides=overrides)
 
@@ -136,6 +167,10 @@ def _complete_runtime_config(config: AppConfig) -> AppConfig:
         voice_reference_text=config.voice_reference_text,
         language=config.language,
         cpu_threads=config.cpu_threads,
+        llm_provider=config.llm_provider,
+        llm_base_url=config.llm_base_url,
+        llm_model=config.llm_model,
+        llm_api_key=config.llm_api_key,
     )
 
 
@@ -172,25 +207,44 @@ def _write_config(path: Path, config: AppConfig) -> None:
         f"voice_reference_text = {json.dumps(config.voice_reference_text)}",
         f"language = {json.dumps(config.language)}",
         f"cpu_threads = {config.cpu_threads}",
-        "",
     ))
-    destination.write_text("\n".join(lines), encoding="utf-8")
+    if any((config.llm_provider, config.llm_base_url, config.llm_model)):
+        lines.extend(("", "[llm]"))
+        for key, value in (("provider", config.llm_provider),
+                           ("base_url", config.llm_base_url),
+                           ("model", config.llm_model)):
+            if value is not None:
+                lines.append(f"{key} = {json.dumps(value)}")
+    lines.append("")
+    descriptor = os.open(destination, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+        if hasattr(os, "fchmod"):
+            os.fchmod(target.fileno(), 0o600)
+        else:
+            os.chmod(destination, 0o600)
+        target.write("\n".join(lines))
 
 
 def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
-                     parser: argparse.ArgumentParser) -> int:
-    source = Path(text_or_file).expanduser()
-    if source.is_file():
-        try:
-            text = source.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
-            parser.error(f"cannot read text file {source}: {exc}")
-    elif source.suffix.lower() == ".txt":
-        parser.error(f"text file does not exist: {source}")
+                     parser: argparse.ArgumentParser, *, mode: str) -> int:
+    if mode == "say":
+        source = Path(text_or_file).expanduser()
+        if source.is_file():
+            try:
+                text = source.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                parser.error(f"cannot read text file {source}: {exc}")
+        elif source.suffix.lower() == ".txt":
+            parser.error(f"text file does not exist: {source}")
+        else:
+            text = text_or_file
+        chunks = iter((text,))
     else:
-        text = text_or_file
-    if not text.strip():
+        text = None
+    if mode == "say" and not text.strip():
         parser.error("input text is empty")
+    if mode == "ask" and not text_or_file.strip():
+        parser.error("LLM prompt is empty")
     if output is not None and output.suffix.lower() != ".wav":
         parser.error("--output path must use the .wav extension")
 
@@ -199,6 +253,10 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
     writer = None
     speech = None
     try:
+        if mode == "ask":
+            from .llm import LlmClient
+
+            chunks = _queued_llm_chunks(LlmClient(config), text_or_file)
         speech = QwenSpeech(
             config.talker_gguf,
             config.codec_gguf,
@@ -208,10 +266,16 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
             cpu_threads=config.cpu_threads,
         )
         writer = WavWriter(output_path=output)
-        for sentence in sentence_fragments(iter((text,))):
+        received_text = False
+        for sentence in sentence_fragments(_show_chunks(chunks, enabled=mode == "ask")):
+            received_text = True
             for frame in speech.stream(sentence):
                 writer.write(frame)
+        if not received_text:
+            raise RuntimeError("LLM returned no speech text")
         writer.close()
+        if mode == "ask":
+            print()
         print(writer.path)
         return 0
     except Exception:
@@ -221,6 +285,52 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
     finally:
         if speech is not None:
             speech.close()
+
+
+def _queued_llm_chunks(client, prompt: str):
+    items: queue.Queue = queue.Queue(maxsize=32)
+    cancelled = threading.Event()
+    finished = object()
+
+    def enqueue(item) -> bool:
+        while not cancelled.is_set():
+            try:
+                items.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def produce() -> None:
+        try:
+            for chunk in client.stream(prompt):
+                if not enqueue(chunk):
+                    return
+        except Exception as exc:
+            enqueue(exc)
+        finally:
+            enqueue(finished)
+
+    worker = threading.Thread(target=produce, name="sura-llm-stream", daemon=True)
+    worker.start()
+    try:
+        while True:
+            item = items.get()
+            if item is finished:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        cancelled.set()
+        worker.join(timeout=1)
+
+
+def _show_chunks(chunks, *, enabled: bool):
+    for chunk in chunks:
+        if enabled:
+            print(chunk, end="", flush=True)
+        yield chunk
 
 
 if __name__ == "__main__":

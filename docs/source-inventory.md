@@ -15,7 +15,7 @@
 ## Local assets
 
 - `models/` links to local GGUF model files and is excluded from Git and source archives.
-- `llama.cpp/` links to a local checkout, if present. Sura does not use or bundle it; LLM processing is external.
+- `llama.cpp/` links to a local checkout, if present. Sura does not bundle it; CLI access uses the endpoint configured by the user.
 - `reference-audio/` links to the user's private voice recording and is excluded from Git and source archives.
 - `test-assets/voices/emotions/` contains local premade samples. They are excluded from source archives and may be packaged separately as an optional asset.
 - `venv/` is a local Python environment and is excluded from Git and source archives.
@@ -24,8 +24,9 @@
 
 The source tree contains the Sura application, its focused tests and tools,
 packaging files, documentation, and licensing notices. Sura accepts text over
-WebSocket or CLI and uses the CPU-only Qwen GGUF runtime. It does not bundle
-model weights, voice recordings, an LLM, or development environments.
+WebSocket or CLI and uses the CPU-only Qwen GGUF runtime. Optional CLI LLM
+adapters talk only to user-configured llama.cpp and Ollama endpoints. Sura does
+not bundle model weights, voice recordings, an LLM, or development environments.
 
 ## Verification
 

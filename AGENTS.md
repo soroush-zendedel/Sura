@@ -17,8 +17,9 @@ this as a general-purpose TTS library.
 ## Product scope
 
 - Accept text pushed by an external LLM client as a stream and return
-  real-time CPU Qwen speech frames to that client. Sura does not create
-  prompts, discover LLM endpoints, or manage LLM generation.
+  real-time CPU Qwen speech frames to that client. The CLI may also send a
+  prompt to an explicitly configured llama.cpp or Ollama endpoint and feed
+  its streamed text into Qwen. Never scan for or discover LLM endpoints.
 - Keep an idle server connection open while waiting for text. Use per-turn IDs
   and explicit start, text, end, and stop messages. Stopping a turn clears its
   queued text and guarantees no more audio from that turn after the stop
@@ -29,6 +30,9 @@ this as a general-purpose TTS library.
   documented server defaults, and secrets out of source code. Development
   symlinks to models, reference audio, LLM servers, or a virtual environment
   are conveniences only; the app must use configuration.
+- Keep LLM adapters optional and isolated from the WebSocket TTS service.
+  Bare-prompt CLI mode requires an explicit provider, URL, and model from
+  TOML, environment, or command-line options.
 - Keep dependencies, startup settings, and runtime structure minimal. Avoid
   Python framework coupling where a small standard-library interface suffices.
 

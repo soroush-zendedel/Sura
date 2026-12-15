@@ -2,10 +2,11 @@
 
 ## Runtime shape
 
-Sura is a push-based text-to-speech middleware service. The LLM runs elsewhere
-and sends its text stream to Sura. Sura does not create prompts, select an LLM
-model, or connect to an LLM service. It waits idle until a client starts a turn
-and provides text.
+Sura's WebSocket service is push-based TTS middleware. An LLM client sends its
+text stream to Sura, which waits idle until a client starts a turn and provides
+text. The CLI also has an optional prompt mode that connects only to a
+configured llama.cpp or Ollama endpoint and streams its response into Qwen.
+Neither mode discovers LLM servers.
 
 ```text
 External LLM
@@ -15,6 +16,10 @@ Sura WebSocket service ──► sentence queue ──► CPU Qwen GGUF runtime
     ▲                                                   │
     └──────── binary PCM audio frames ──────────────────┘
 ```
+
+For CLI use, an explicitly configured local LLM streams text through a small
+provider adapter into the same CPU Qwen speech boundary. `sura say TEXT`
+bypasses the LLM and sends supplied text directly to Qwen.
 
 The protocol uses one WebSocket for complete-text or streamed-text input, PCM
 audio output, and control messages. Connections start idle. A client can send
@@ -48,8 +53,10 @@ Sura listens on `127.0.0.1:3333` by default. It automatically reads
 `./sura.toml` when present; `--config` or `SURA_CONFIG` selects another file.
 Missing model and voice paths are prompted for in an interactive terminal, and
 `sura setup` saves them into a TOML file. The CLI also supports one-shot text
-and text-file input, writing a WAV in the current working directory. Relative
-model and voice paths in TOML are resolved against the config file's directory.
+and text-file input with `sura say`, plus LLM-backed prompts when a provider,
+URL, and model are configured. Both CLI modes write a WAV in the current
+working directory. Relative model and voice paths in TOML are resolved against
+the config file's directory.
 `sura --show-config` prints effective settings without loading models and
 redacts the reference transcript.
 
@@ -70,8 +77,9 @@ returned to the WebSocket client.
 
 ## Scope and dependencies
 
-- LLM prompting, endpoint discovery, model selection, and generation belong
-  to the external LLM client.
+- WebSocket LLM prompting and model selection remain in external clients.
+- CLI LLM access requires explicit `llm.provider`, `llm.base_url`, and
+  `llm.model` settings; the CLI never probes default ports.
 - Sura receives UTF-8 text messages and returns PCM audio frames.
 - CPU execution only; no CUDA, Vulkan, or GPU backend selection.
 - Keep session, audio, and cancellation contracts small enough to reimplement

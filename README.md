@@ -1,9 +1,10 @@
 # Sura — Real-Time LLM Speech
 
-Sura waits for a text stream from an external LLM, sends incoming text to CPU
-Qwen TTS, and streams PCM audio back to the client. Sura does not prompt,
-connect to, or manage an LLM. It uses Qwen GGUF model files and does not bundle
-model weights or voice recordings.
+Sura receives text streams from external LLM clients and returns CPU Qwen TTS
+audio. Its optional command-line mode can also send a prompt to an explicitly
+configured llama.cpp or Ollama endpoint, then stream the response into Qwen
+TTS. Sura never searches for or discovers LLM servers. It uses Qwen GGUF model
+files and does not bundle model weights or voice recordings.
 
 ## Install
 
@@ -30,6 +31,7 @@ environment variables, TOML, then built-in defaults.
 ```bash
 cp sura.example.toml sura.toml
 # Edit sura.toml and replace the example model and reference-audio paths.
+# For optional LLM command mode, add an [llm] section from the example file.
 sura --show-config
 sura
 ```
@@ -45,20 +47,46 @@ paths are still missing in an interactive terminal, Sura asks for them.
 command does not bundle model files. `sura --show-config` prints effective
 settings without loading models and redacts the reference transcript.
 
-## One-shot WAV generation
+## Command-line synthesis
 
-Pass text directly or give Sura a UTF-8 text file. It generates a uniquely
-named WAV in the current directory; use `--output` to choose a specific path.
+Use `sura say` for direct text-to-speech or a UTF-8 text file. It generates a
+uniquely named WAV in the current directory; use `--output` to choose a
+specific path. Use a bare quoted prompt to ask a configured LLM; Sura prints
+the response as it arrives and feeds sentence chunks into Qwen while saving
+the generated speech to WAV.
 
 ```bash
-sura "Hello there."
-sura story.txt
-sura story.txt --output story.wav
+sura say "Hello there."
+sura say story.txt
+sura say story.txt --output story.wav
+sura "Explain what Docker is"
+sura --output docker-explanation.wav "Explain what Docker is"
 ```
 
-The command uses the same environment variables and TOML settings as the
-server. It loads the local Qwen CPU runtime directly and does not start a
-WebSocket server for one-shot synthesis.
+The commands use the same environment variables and TOML settings as the
+server. Direct `say` mode loads only the Qwen CPU runtime. Prompt mode also
+requires an explicitly configured LLM provider, URL, and model. Configure
+these in `[llm]` in `sura.toml` or with `SURA_LLM_PROVIDER`, `SURA_LLM_URL`,
+and `SURA_LLM_MODEL`. Supported providers are `llama_cpp` (OpenAI-compatible
+chat streaming) and `ollama`; `SURA_LLM_API_KEY` optionally supplies a bearer
+key to llama.cpp. Keep API keys in the OS environment; `sura setup` does not
+copy secrets into TOML. Sura does not probe default ports. `--llm-provider`,
+`--llm-url`, and `--llm-model` can override the saved settings for one run.
+For safety, `sura --show-config` redacts any configured LLM API key.
+
+For example, configure llama.cpp with its server URL and the model name it
+serves:
+
+```toml
+[llm]
+provider = "llama_cpp"
+base_url = "http://127.0.0.1:8080"
+model = "your-model-name"
+```
+
+For Ollama, use `provider = "ollama"`, its server URL (commonly
+`http://127.0.0.1:11434`), and the installed model name. These examples are
+explicit settings; Sura does not assume or probe those ports.
 
 ## Text and audio protocol
 
@@ -79,7 +107,8 @@ new turn with a new ID. Audio from the stopped turn will not follow the stop
 acknowledgement. Only one turn can use the CPU TTS runtime at a time.
 
 An LLM client can keep its WebSocket open while it waits for text or starts a
-new turn. Sura never launches or manages the LLM.
+new turn. This WebSocket service does not launch or discover an LLM; the
+optional configured LLM adapter is used only by the command-line prompt mode.
 
 For complete text that is already available, send a one-shot `synthesize`
 request instead. By default, Sura streams the PCM frames and saves a WAV in
@@ -147,9 +176,9 @@ samples as a separate optional archive.
 
 ## Project scope
 
-This source supports CPU Qwen TTS through GGUF and incoming text streams over
-WebSocket. LLM prompting and generation happen outside Sura. It intentionally
-does not include Torch/tensor, ONNX, cloud TTS, GPU/Vulkan, or unrelated TTS
-backends. See
+This source supports CPU Qwen TTS through GGUF, incoming text streams over
+WebSocket, and optional CLI adapters for explicitly configured local LLM
+servers. It intentionally does not include Torch/tensor, ONNX, cloud TTS,
+GPU/Vulkan, or unrelated TTS backends. See
 [`docs/project-plan.md`](docs/project-plan.md) for the phased plan and
 [`AGENTS.md`](AGENTS.md) for contributor and release rules.
