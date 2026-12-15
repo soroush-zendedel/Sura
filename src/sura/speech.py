@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import wave
 from pathlib import Path
+from threading import Event
 from typing import Iterator
 
 import numpy as np
@@ -44,17 +44,25 @@ class QwenSpeech:
         self._reference_text = reference_text.strip() or None
         self._language = language
 
-    def stream(self, text: str) -> Iterator[np.ndarray]:
+    def stream(self, text: str, cancellation: Event | None = None) -> Iterator[np.ndarray]:
         voice_args = {"ref_spk_emb": self._voice.ref_spk_emb}
         if self._reference_text:
             voice_args.update(ref_codes=self._voice.ref_codes,
                               ref_text=self._reference_text)
-        for samples, _rate in self._native.stream(
+        native_stream = self._native.stream(
             text=text,
             lang=self._language,
             **voice_args,
-        ):
-            yield samples
+        )
+        try:
+            for samples, _rate in native_stream:
+                if cancellation is not None and cancellation.is_set():
+                    return
+                yield samples
+        finally:
+            close = getattr(native_stream, "close", None)
+            if close is not None:
+                close()
 
     def close(self) -> None:
         self._native.close()
@@ -83,25 +91,6 @@ def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180) -> Iterat
         yield pending.strip()
 
 
-class AudioOutput:
-    def __init__(self, *, device_index: int | None = None):
-        self._device_index = device_index
-
-    def __enter__(self):
-        import pyaudio
-
-        self._audio = pyaudio.PyAudio()
-        self._stream = self._audio.open(
-            format=pyaudio.paInt16, channels=1, rate=SAMPLE_RATE, output=True,
-            output_device_index=self._device_index,
-        )
-        return self
-
-    def play(self, samples: np.ndarray) -> None:
-        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2")
-        self._stream.write(pcm.tobytes())
-
-    def __exit__(self, *_exc):
-        self._stream.stop_stream()
-        self._stream.close()
-        self._audio.terminate()
+def pcm16_bytes(samples: np.ndarray) -> bytes:
+    """Encode a normalized mono float frame as little-endian PCM16."""
+    return (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()

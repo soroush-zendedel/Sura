@@ -51,7 +51,7 @@ COMPONENT_PROFILES: dict[str, dict[str, object]] = {
     # attestation details are configured for this project.
     "Sura": {
         "distribution": "sura",
-        "packages": (("voice_assistant", "src/voice_assistant", "voice_assistant"),),
+        "packages": (("sura", "src/sura", "sura"),),
         "signer": "linux-services",
         "signer_fingerprint": None,
         "remote_repository": None,

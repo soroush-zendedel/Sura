@@ -5,32 +5,31 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from voice_assistant.app import main
-from voice_assistant.config import AppConfig, ConfigError, load_config
+from sura.app import main
+from sura.config import AppConfig, ConfigError, load_config
 
 
 class ConfigTests(unittest.TestCase):
-    def test_defaults_are_portable_and_cpu_qwen_only(self):
+    def test_defaults_are_portable_and_localhost_only(self):
         config = load_config(environ={})
         self.assertEqual(config, AppConfig())
-        self.assertEqual(config.tts_runtime, "qwen-cpu")
-        with self.assertRaisesRegex(ConfigError, "CPU Qwen"):
-            load_config(environ={"SURA_TTS_RUNTIME": "cuda"})
+        self.assertEqual(config.host, "127.0.0.1")
+        self.assertEqual(config.port, 8765)
 
     def test_precedence_is_cli_then_environment_then_toml_then_default(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_file = Path(temp_dir) / "sura.toml"
             config_file.write_text(
-                '[llm]\nmodel = "from-file"\n'
+                '[server]\nport = 9000\n'
                 '[tts]\ncpu_threads = 2\ntalker_gguf = "file.gguf"\n',
                 encoding="utf-8",
             )
             config = load_config(
                 config_path=config_file,
-                environ={"LLM_MODEL": "from-env", "QWEN_CPU_THREADS": "4"},
-                overrides={"llm_model": "from-cli"},
+                environ={"SURA_PORT": "9001", "QWEN_CPU_THREADS": "4"},
+                overrides={"port": 9002},
             )
-        self.assertEqual(config.llm_model, "from-cli")
+        self.assertEqual(config.port, 9002)
         self.assertEqual(config.cpu_threads, 4)
         self.assertEqual(config.talker_gguf, config_file.parent / "file.gguf")
 
@@ -40,15 +39,15 @@ class ConfigTests(unittest.TestCase):
             config_file.write_text("[tts]\ntalker = 'model.gguf'\n", encoding="utf-8")
             with self.assertRaisesRegex(ConfigError, "unknown setting"):
                 load_config(config_path=config_file, environ={})
-        with self.assertRaisesRegex(ConfigError, "non-negative"):
-            load_config(environ={"AUDIO_DEVICE_INDEX": "-1"})
+        with self.assertRaisesRegex(ConfigError, "between 1 and 65535"):
+            load_config(environ={"SURA_PORT": "70000"})
 
     def test_show_config_works_without_models_and_redacts_reference_text(self):
         output = io.StringIO()
         with patch.dict("os.environ", {"VOICE_REFERENCE_TEXT": "private transcript"}, clear=True):
             with contextlib.redirect_stdout(output):
                 self.assertEqual(main(["--show-config"]), 0)
-        self.assertIn('"tts_runtime": "qwen-cpu"', output.getvalue())
+        self.assertIn('"port": 8765', output.getvalue())
         self.assertIn('"voice_reference_text": "<configured>"', output.getvalue())
         self.assertNotIn("private transcript", output.getvalue())
 

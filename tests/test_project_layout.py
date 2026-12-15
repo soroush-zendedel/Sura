@@ -6,7 +6,7 @@ from tools.release_guard import COMPONENT_PROFILES
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_PACKAGE = ("voice_assistant", "src/voice_assistant", "voice_assistant")
+EXPECTED_PACKAGE = ("sura", "src/sura", "sura")
 
 
 class ProjectLayoutTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class ProjectLayoutTests(unittest.TestCase):
         metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(metadata["project"]["name"], "Sura")
         self.assertIn("sura", metadata["project"]["scripts"])
-        self.assertTrue((ROOT / "src/voice_assistant/app.py").is_file())
+        self.assertTrue((ROOT / "src/sura/app.py").is_file())
         self.assertFalse((ROOT / "Sura").exists())
         self.assertEqual(metadata["tool"]["setuptools"]["packages"]["find"]["where"], ["src"])
 

@@ -9,23 +9,26 @@
 
 # Project goal and implementation rules
 
-This repository is being reshaped into a small, GitHub-ready CPU voice
-assistant. The current implementation language is Python; keep boundaries and
-interfaces simple enough that the application can later be rewritten in Go.
-Do not treat this as a general-purpose TTS library.
+Sura is a small, GitHub-ready CPU text-to-speech middleware service. The
+current implementation language is Python; keep boundaries and interfaces
+simple enough that the application can later be rewritten in Go. Do not treat
+this as a general-purpose TTS library.
 
 ## Product scope
 
-- Stream text from a reachable local LLM HTTP service into CPU Qwen TTS.
-- Support local `llama.cpp` and Ollama services through their streaming APIs.
-  Check their conventional local endpoints at startup, allow configuration or
-  environment overrides, and report a clear actionable error when unavailable.
+- Accept text pushed by an external LLM client as a stream and return
+  real-time CPU Qwen speech frames to that client. Sura does not create
+  prompts, discover LLM endpoints, or manage LLM generation.
+- Keep an idle server connection open while waiting for text. Use per-turn IDs
+  and explicit start, text, end, and stop messages. Stopping a turn clears its
+  queued text and guarantees no more audio from that turn after the stop
+  acknowledgement; the connection can then start a new turn.
 - Use GGML/GGUF-compatible model workflows only. TTS must run on CPU. Do not
   add GPU/Vulkan/CUDA or unrelated model-format/backend support.
 - Keep machine-specific model paths, local checkout paths, ports beyond
-  documented service defaults, and secrets out of source code. Development
-  symlinks to models, reference audio, `llama.cpp`, or a virtual environment
-  are conveniences only; the app must use configuration or service discovery.
+  documented server defaults, and secrets out of source code. Development
+  symlinks to models, reference audio, LLM servers, or a virtual environment
+  are conveniences only; the app must use configuration.
 - Keep dependencies, startup settings, and runtime structure minimal. Avoid
   Python framework coupling where a small standard-library interface suffices.
 
@@ -49,18 +52,11 @@ Do not treat this as a general-purpose TTS library.
 ## Phased work and commit contract
 
 The authoritative checklist, expected deliverables, and acceptance criteria
-for each phase are in [`docs/project-plan.md`](docs/project-plan.md). The first
-phase is an inventory and source reduction: remove or relocate the unwanted
-engines, backends, binaries, and other large project material before making
-the initial project commit. Do not create a documentation-only or untouched
-baseline commit ahead of that cleanup. After the initial reduced baseline,
-work one phase at a time. Before each phase commit, complete its checklist,
-run its focused verification once, and update the phase's documentation with
-the resulting commands, configuration, and known limits. Create one
-reviewable commit per completed phase, with a message naming the phase. Do not
-commit unfinished work or unrelated existing files. The repository may
-contain untracked baseline files during planning; inspect and preserve them
-rather than staging everything indiscriminately.
+for each phase are in [`docs/project-plan.md`](docs/project-plan.md). Work one
+phase at a time. Complete its checklist, run focused verification once, and
+update the phase documentation with the resulting commands, configuration,
+and known limits. The user creates commits; leave completed phase changes
+reviewable and do not stage or commit them.
 
 Each phase must leave a usable, understandable state. Prefer moving excluded
 assets or obsolete source into a documented quarantine/recovery location
@@ -69,8 +65,7 @@ private assets and local symlinks cannot enter source releases by accident.
 
 ## Current-workspace caution
 
-The repository was recently initialized and may have no commits yet. Before
-any cleanup or commit, inspect `git status`, linked worktrees, symlinks, and
-the files that are actually present. Keep the existing release contract above
-for any later Python package publication; a GitHub source/release-asset
-workflow does not authorize bypassing that contract for PyPI publication.
+Before each phase, inspect `git status` and preserve existing user changes.
+Keep the release contract above for any later Python package publication; a
+GitHub source/release-asset workflow does not authorize bypassing that
+contract for PyPI publication.

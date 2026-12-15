@@ -3,7 +3,7 @@ include LICENSE
 include NOTICE
 include LICENSING_ADDENDUM.md
 include requirements.txt
-recursive-include src/voice_assistant *.py
+recursive-include src/sura *.py
 recursive-include docs *.md
 prune tests
 prune models

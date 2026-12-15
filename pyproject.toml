@@ -12,19 +12,19 @@ license = { file = "LICENSE" }
 dependencies = [
     "numpy>=1.26,<3",
     "soundfile>=0.13.1",
-    "PyAudio>=0.2.14",
     "realtimetts-qwen-native-cpu==0.4.2",
+    "websockets>=14,<18",
 ]
 
 [project.scripts]
-sura = "voice_assistant.app:main"
+sura = "sura.app:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["voice_assistant*"]
+include = ["sura*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

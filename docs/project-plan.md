@@ -2,11 +2,11 @@
 
 ## Goal
 
-Build Sura as a minimal, GitHub-ready CPU voice assistant in Python that can later be
-rewritten in Go. It discovers or checks a local `llama.cpp` or Ollama server,
-streams LLM text, and sends that text to CPU Qwen TTS using GGML/GGUF model
-workflows. The application must not depend on this checkout's symlinks or
-hardcoded machine paths.
+Build Sura as a minimal, GitHub-ready CPU text-to-speech middleware service in
+Python that can later be rewritten in Go. An external LLM pushes streamed
+text to Sura; Sura returns CPU Qwen TTS audio and supports stopping individual
+turns. Sura does not prompt, discover, or manage an LLM. The application must
+not depend on this checkout's symlinks or hardcoded machine paths.
 
 The source repository should contain only the code, configuration, docs, and
 small focused tests needed to build and use this application. Keep the user's
@@ -81,12 +81,12 @@ relocated. Then make the first commit from the reduced, reviewable source tree:
 **Purpose:** provide a small launchable application shell with portable
 configuration.
 
-- [x] Create a minimal entry point and configuration model for service URL,
-  TTS runtime, model locations, voice reference, and playback options.
+- [x] Create a minimal entry point and configuration model for listen address,
+  model locations, voice reference, and CPU options.
 - [x] Read configuration from CLI/environment/config file in a documented
   precedence order; do not bake in local checkout or home-directory paths.
-- [x] Keep default local endpoints limited to documented llama.cpp and Ollama
-  conventions, with user overrides.
+- [x] Keep the default server bound to loopback, with explicit host/port
+  overrides and no machine-specific paths.
 - [x] Keep dependencies minimal and avoid importing unrelated engines during
   application startup.
 - [x] Add focused config/CLI tests and quick-start documentation.
@@ -98,49 +98,60 @@ The focused offline suite passes 17 tests:
 
 **Commit:** `feat: add minimal CPU assistant application shell`.
 
-## Phase 2 — local LLM discovery and streaming
+## Phase 2 — inbound text streaming service and turn control
 
-**Purpose:** connect to an already-running local LLM service without managing
-or embedding its server binary.
+**Purpose:** make Sura wait for text pushed by an external LLM client and
+return audio over a duplex connection. Sura owns the speech stream and turn
+lifecycle only.
 
-- [x] Probe configured llama.cpp and Ollama API endpoints at startup using
-  short timeouts and clear service-specific diagnostics.
-- [x] Support streamed response parsing and normalize text chunks behind a
-  small provider interface.
-- [x] Handle unavailable services, malformed events, end-of-stream, and
-  cancellation without hanging.
-- [x] Add mock-based tests that do not require a live model or network access.
-- [x] Document supported endpoint shapes, default ports, overrides, and a
-  sample server launch command.
+- [x] Define a WebSocket protocol with start, text, end, stop, and turn IDs.
+- [x] Keep connections idle without synthesizing until a client starts a turn
+  and sends text.
+- [x] Return bounded mono PCM16 audio frames over the same connection.
+- [x] Make stop cancel the active turn, clear queued text, and accept a new
+  unique turn ID after acknowledging that no old audio will follow.
+- [x] Serialize native TTS access and return a clear busy response to other
+  clients rather than loading duplicate model instances.
+- [x] Remove LLM endpoint discovery and generation from Sura.
+- [x] Add mocked protocol, idle, stop, and restart tests; document client use.
 
-**Acceptance:** mock streams from both supported APIs produce ordered text
-chunks; absent servers fail quickly with endpoint-specific diagnostics. The
-focused offline suite passes 24 tests:
+**Acceptance:** a client can stream text, receive ordered PCM frames, stop a
+turn, and start a fresh turn without a live LLM or model. The focused offline
+suite passes 15 tests:
 `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`.
-`sura --help` displays the Sura command and Phase 2 provider option.
+The protocol handler is covered with a mocked WebSocket. The available local
+environment does not have the declared `websockets` dependency, so binding a
+real socket and live CPU inference are verified in Phase 3 after installation.
 
-**Commit:** `feat: stream local llama.cpp and Ollama responses`.
+**Commit:** `feat: add Sura WebSocket text-to-audio service`.
 
-## Phase 3 — CPU Qwen GGUF speech pipeline
+## Phase 3 — CPU Qwen GGUF inference and stop latency
 
-**Purpose:** connect streamed text to the supported local CPU TTS runtime.
+**Purpose:** verify and tune Sura's streaming server against the native CPU
+Qwen runtime and configured voice.
 
 - [ ] Use the Qwen CPU native GGUF runtime only; reject or omit GPU/Vulkan
   execution paths from the application.
 - [ ] Load model and voice paths only from configuration, never from project
   symlinks or developer-specific paths.
-- [ ] Stream LLM output through sentence/chunk handling into Qwen and playback.
+- [ ] Stream incoming text through sentence/chunk handling into Qwen and
+  return PCM frames over the WebSocket.
 - [ ] Support the user's `reference-audio` locally for voice cloning tests;
   keep voice setup replaceable for later recordings and emotions.
 - [ ] Tune and document CPU thread, quantization, buffering, and voice cloning
   settings as configuration rather than hidden defaults.
-- [ ] Add focused tests with mocked LLM/TTS boundaries and a documented local
+- [ ] Add focused tests with mocked client/TTS boundaries and a documented local
   smoke procedure for actual audio.
+- [ ] Install the declared server dependency and verify a real WebSocket client
+  can connect, stream text, receive PCM, and send stop.
+- [ ] Measure stop behavior during native inference and record the runtime's
+  frame-boundary cancellation limit.
 
-**Acceptance:** text begins synthesis before the LLM completes, CPU-only mode
-is verifiable, and missing model/reference assets fail with explicit guidance.
+**Acceptance:** text begins synthesis before the client finishes sending,
+stop prevents further frames from the cancelled turn, CPU-only mode is
+verifiable, and missing model/reference assets fail with explicit guidance.
 
-**Commit:** `feat: stream local LLM text through CPU Qwen TTS`.
+**Commit:** `feat: stream incoming text through CPU Qwen TTS`.
 
 ## Phase 4 — source and dependency reduction
 

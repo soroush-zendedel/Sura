@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from voice_assistant.speech import QwenSpeech, sentence_fragments
+from sura.speech import QwenSpeech, sentence_fragments
 
 
 class SentenceFragmentTests(unittest.TestCase):
