@@ -92,9 +92,10 @@ smoke and native cancellation through the mocked WebSocket boundary are
 recorded in `docs/phase-3-runtime-smoke.md`. The user's terminal log confirms a
 live llama.cpp prompt streamed text into Qwen and generated WAV audio. The CLI
 now plays frames through optional `ffplay`, suppresses native diagnostic output,
-and saves a WAV; the playback handoff generated a valid WAV here, but this
-runner has no `/dev/snd` and cannot verify audible output. Real WebSocket
-binding remains unverified because `websockets` is absent, package-index DNS is
-unavailable, and loopback binds are denied. The current Base GGUF runtime
+and saves a WAV. The user reports that smooth audible chunk playback works
+with the native CPU settings set to 6/6/4; this runner has no `/dev/snd` to
+verify playback independently. Real WebSocket binding remains unverified
+because `websockets` is absent, package-index DNS is unavailable, and loopback
+binds are denied. The current Base GGUF runtime
 reports no instruction channel; the emotion catalog does not establish audible
 emotion control. Do not claim these blocked capabilities as verified.

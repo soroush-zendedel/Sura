@@ -9,7 +9,8 @@
 - Smoke paths came from environment variables, not application defaults or
   embedded checkout paths: `QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, and
   `VOICE_REFERENCE_WAV`.
-- The run selected six CPU threads when `QWEN_CPU_THREADS=0` (automatic).
+- An earlier benchmark selected six CPU threads when `QWEN_CPU_THREADS=0`
+  (automatic), before the streaming settings below were configured.
 - The updated CLI and server pass `cpu_threads=6`, `cpu_codec_threads=6`, and
   `cpu_stream_frames=4` by default, matching the user's known-good streaming
   settings. A short no-play synthesis confirmed that the installed native
@@ -63,7 +64,7 @@ without allowing the next generated frame to be sent.
 
 ## CPU timing and memory sample
 
-One automatic-thread CLI run selected six threads and reported:
+One earlier automatic-thread CLI run selected six threads and reported:
 
 - Native first-frame latency: 160 ms.
 - Native generation time: 3.86 s for 2.72 s of output audio (RTF 1.42).
@@ -72,10 +73,11 @@ One automatic-thread CLI run selected six threads and reported:
 
 One exploratory two-thread run reported RTF 2.76 for 4.40 s of generated audio
 and peak resident memory of 3,204,432 KiB. Generated speech lengths differed,
-so these are not controlled benchmark comparisons. Keep automatic thread
-selection as the default until repeatable measurements are available. The
-observed end-to-end generation was slower than real-time, despite producing
-its first frame promptly.
+so these are not controlled benchmark comparisons. The current 6/6/4 settings
+were selected to prevent gaps in live chunk playback; they have not been
+compared in a controlled performance benchmark. The earlier measured
+end-to-end generation was slower than real-time, despite producing its first
+frame promptly.
 
 ## Blockers and remaining checks
 
@@ -89,9 +91,12 @@ its first frame promptly.
 - The venv and system Python do not have `websockets` installed. Installing
   `websockets>=14,<18` failed because package-index DNS could not resolve. A
   real Sura WebSocket connect/stream/stop smoke is therefore still outstanding.
-- The llama.cpp provider behavior and CLI-to-Qwen handoff have mocked coverage
-  only. The configured local HTTP server could not be started because of the
-  socket restriction; Sura did not probe other endpoints.
+- The user's `logs/new-log.log` confirms a live configured llama.cpp response
+  streamed through the CLI into Qwen. The native Qwen logs initially cluttered
+  the terminal; the CLI now suppresses them during ordinary use.
+- The user confirmed smooth audio chunk playback after applying the native
+  6/6/4 CPU settings. The agent runner itself cannot verify speaker output
+  because it has no `/dev/snd` and denies audio-device access.
 - Audible emotion control is unverified and unavailable through the tested
   Base runtime path. The emotion catalog currently guides LLM wording only.
 

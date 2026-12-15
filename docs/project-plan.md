@@ -158,9 +158,9 @@ phase. Keep automatic LLM discovery out of scope.
   multiple sentence audio segments; the last turn was stopped with Ctrl+C.
 - [x] Add CLI speaker playback, clean streamed text output, native log
   suppression, sentence pauses, and a final WAV/duration report.
-- [ ] Verify audible playback on a real output device. This runner has no
-  `/dev/snd`; its `ffplay` audio backend reports an operation-not-permitted
-  error, while WAV generation succeeds.
+- [x] Verify audible playback on a real output device. The user confirmed
+  smooth chunk playback after setting the native CPU options to 6/6/4; this
+  runner itself has no `/dev/snd` and cannot independently hear output.
 - [x] Support the user's `reference-audio` locally for voice cloning tests;
   keep voice setup replaceable for later recordings and emotions.
 - [x] Record a CPU thread/quantization performance baseline and current model
