@@ -65,6 +65,11 @@ the config file's directory.
 `sura --show-config` prints effective settings without loading models and
 redacts the reference transcript.
 
+The server accepts `--persona-id` and `--emotion-id` as defaults for WebSocket
+turns that omit those fields. A client's per-turn values take precedence. The
+same options select the reference profile for direct `say`, LLM prompt, and
+batch synthesis commands.
+
 ## CPU inference boundary
 
 `src/sura/speech.py` loads the configured reference WAV, prepares a
@@ -89,8 +94,10 @@ returned to the WebSocket client.
 - CPU execution only; no CUDA, Vulkan, or GPU backend selection.
 - Keep session, audio, and cancellation contracts small enough to reimplement
   in Go.
-- Keep user voice recordings and premade emotion recordings outside public
-  source artifacts. Emotion recordings may be offered as a separate optional
-  release asset.
+- Keep user voice recordings private unless the user explicitly selects an
+  asset for repository inclusion. The user selected
+  `personas/default/neutral.wav` for inclusion. Keep premade Sura emotion WAVs
+  outside public source artifacts; they may be reviewed for a separate release
+  asset.
 - Retain only the Qwen CPU runtime, NumPy, SoundFile, and the small WebSocket
   server dependency needed for this network interface.

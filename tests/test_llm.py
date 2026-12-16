@@ -75,9 +75,12 @@ class LlmClientTests(unittest.TestCase):
         class FakeSpeech:
             def __init__(self, *_args, **_kwargs):
                 self.sentences = []
+                self.persona_ids = {"default", "cheerful"}
+                self.selected_profiles = []
 
-            def stream(self, sentence):
+            def stream(self, sentence, persona_id="sura", emotion_id="neutral"):
                 self.sentences.append(sentence)
+                self.selected_profiles.append((persona_id, emotion_id))
                 yield np.array([0.1, -0.1], dtype=np.float32)
 
             def close(self):
@@ -114,11 +117,13 @@ class LlmClientTests(unittest.TestCase):
                 patch("sura.app._write_text_atomically"), \
                 contextlib.redirect_stdout(io.StringIO()):
             result = _synthesize_once(
-                config, "Explain Linux", None, argparse.ArgumentParser(prog="sura"), mode="ask"
+                config, "Explain Linux", None, argparse.ArgumentParser(prog="sura"),
+                mode="ask", persona_id="cheerful", emotion_id="calm"
             )
 
         self.assertEqual(result, 0)
         self.assertEqual(speech.sentences, ["First sentence.", "Second sentence."])
+        self.assertEqual(speech.selected_profiles, [("cheerful", "calm"), ("cheerful", "calm")])
         self.assertEqual(len(writer.frames), 3)  # two audio writes plus the inter-sentence pause
         self.assertTrue(writer.closed)
 

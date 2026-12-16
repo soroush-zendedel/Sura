@@ -14,10 +14,18 @@ port = 3333
 talker_gguf = "/path/to/qwen-talker.gguf"
 # Required: path to the Qwen codec model in GGUF format.
 codec_gguf = "/path/to/qwen-codec.gguf"
-# Required: WAV recording used as the current single voice reference.
-voice_reference_wav = "/path/to/your-reference-voice.wav"
-# Optional: exact words spoken in the reference recording.
-voice_reference_text = ""
+# Recommended: directory containing one subdirectory per persona.
+# Each persona needs neutral.wav. Missing known emotions fall back to the
+# configured default persona's neutral recording.
+personas_dir = "personas"
+# Used when persona_id is omitted and as the global natural fallback.
+default_persona_id = "default"
+# Used when emotion_id is omitted by CLI commands or WebSocket clients.
+# Override with SURA_DEFAULT_EMOTION_ID.
+default_emotion_id = "neutral"
+# Legacy single-reference setup remains supported when personas_dir is unset.
+# voice_reference_wav = "/path/to/your-reference-voice.wav"
+# voice_reference_text = ""
 # Language used for synthesis, for example "english".
 language = "english"
 # CPU execution settings that keep streamed audio chunks flowing smoothly.

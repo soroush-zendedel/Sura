@@ -2,9 +2,8 @@
 
 ## Purpose and status
 
-This document describes an experimental Sura feature: a client selects a
-configured voice profile with a stable emotion ID, and Sura uses that profile
-for the whole synthesis turn. It follows the existing CPU Qwen GGUF workflow
+This document describes Sura persona and emotion selection: a client selects
+a configured persona and an emotion for a synthesis turn. It follows the existing CPU Qwen GGUF workflow
 and does not require model fine-tuning, LoRA, PyTorch, or changes to model
 weights.
 
@@ -16,43 +15,47 @@ as audible emotion controls before that verification.
 
 ## Fit with Sura today
 
-Sura currently has one `QwenSpeech` instance. It loads the configured reference
-WAV, converts it to mono 24 kHz audio as needed, extracts one native voice
-reference, and reuses its speaker embedding. When a reference transcript is
-configured, the adapter also passes the extracted reference codes and
-transcript to native streaming. Model loading is already separate from each
-turn, and the WebSocket server serializes access to the one CPU runtime.
+Sura uses one loaded `QwenSpeech` model and extracts all configured persona
+references at startup. Persona directories contain one required `neutral.wav`
+and optional emotion-named WAVs. Each selected emotion uses its independent
+reference when available; if absent, the configured default persona's neutral
+reference is used for natural delivery. Model loading remains separate from turns, and the
+WebSocket server serializes access to the CPU runtime.
 
 The emotion catalog at `src/sura/prompts/emotions.toml` guides LLM wording. Its
-instruction hints are not currently passed into Qwen. The local
-`emotional_wavs` fixture set contains 24 recordings and a matching
-`reference_texts.json`; its filenames are a useful candidate vocabulary for
-voice-profile IDs. Use those exact IDs for configured profiles. General
+instruction hints are not currently passed into Qwen. The local `sura` persona folder contains 25 recordings and a matching
+`reference_texts.json`. WAV stems are generic emotion IDs; the directory name
+is the persona ID. General
 wording labels such as `warm` and `reassuring` can remain in the LLM catalog,
 but must not imply that a matching voice profile is configured. Accent and
 dialect remain separate concepts from emotion.
 
 ## Intended behavior
 
-- A configured mapping associates stable profile IDs with reference WAVs and,
-  where required by the chosen conditioning strategy, accurate transcripts.
-- A turn may specify one profile ID. For streaming, it is selected at `start`
-  and remains fixed through `text`, `end`, or `stop`. One-shot synthesis may
-  specify the same ID on `synthesize`.
-- Omitted IDs select `neutral`, provided a neutral profile is configured.
-- Unknown or unavailable IDs produce a clear error before synthesis starts.
+- `tts.personas_dir` contains one folder per persona and one WAV per available
+  emotion ID. Each persona must contain `neutral.wav`; transcripts are read
+  from its optional `reference_texts.json`.
+- A turn may specify `persona_id` and `emotion_id`. Both are captured at
+  `start` and stay fixed through `text`, `end`, or `stop`; one-shot synthesis
+  accepts the same fields.
+- Omitted IDs select `tts.default_persona_id` (default `default`) and
+  `tts.default_emotion_id` (default `neutral`). Environment variables
+  `SURA_DEFAULT_PERSONA_ID` and `SURA_DEFAULT_EMOTION_ID` can set those values;
+  CLI flags override them for one invocation. If an emotion is absent for a
+  known persona, use the configured default persona's neutral recording.
+  Unknown personas fail before synthesis.
+- Unknown personas and unknown catalog emotion IDs produce clear errors before
+  synthesis. A known emotion missing from a persona falls back to the
+  configured default persona's neutral recording without failing the turn.
 - One loaded TTS model serves all profiles. Profile extraction occurs during
   runtime initialization; selecting a profile does not reload the model.
 - Existing turn IDs, one-active-turn behavior, audio framing, cancellation, and
   stop acknowledgement guarantees remain in force.
 
-The local fixture set provides a ready-made set for experiments; there is no
-need to record samples before testing. Start runtime comparisons with a small,
-representative subset including `neutral`, then expand only after verifying
-the native API and comparison workflow. Keep fixture filenames as canonical
-profile IDs rather than renaming WAV assets. A catalog label without a
-matching configured profile may guide LLM wording but cannot be selected as a
-voice profile unless configuration maps it explicitly.
+Persona directories provide ready-made local references. Keep WAV stems as
+canonical emotion IDs. The generic emotion catalog may include labels without
+recordings; when a persona lacks the requested WAV, the service uses that
+persona's neutral reference and reports this effective emotion.
 
 ## Runtime experiment before interface changes
 
@@ -78,77 +81,75 @@ intended delivery. Keep the experiment local; user recordings and premade
 emotion recordings must remain out of public source and tests. The project
 fixture helper can locate premade development recordings where appropriate.
 
-If the native API does not support reuse or the comparisons show no reliable
-delivery distinction, keep the feature described as profile selection and
-document the limit. Do not add a separate emotion-generation model or backend
-as part of this work.
+The API supports both tested conditioning strategies. The implementation uses
+independent per-emotion conditioning where a recording exists. When it does
+not, it falls back to the configured default persona's neutral reference; it does
+not borrow another persona's emotion recording.
 
 ## Configuration direction
 
 Extend the existing TOML configuration rather than replacing current settings
-without a migration path. For local experiments, use the matching transcripts
-from `reference_texts.json`; deployments may inline them or use a separate
-manifest. A possible shape, subject to the runtime experiment, is:
+without a migration path. Persona directories use matching transcripts from
+`reference_texts.json`; a possible layout is:
 
 ```toml
-[tts.voice_profiles.neutral]
-reference_wav = "voices/neutral.wav"
-reference_text = "Words spoken in the neutral recording."
+[tts]
+personas_dir = "voices"
 
-[tts.voice_profiles.happy]
-reference_wav = "voices/happy.wav"
-reference_text = "Words spoken in the happy recording."
-
-[tts.voice_profiles.cheerful]
-reference_wav = "voices/cheerful.wav"
-reference_text = "Words spoken in the cheerful recording."
+# Directory layout:
+# voices/sura/neutral.wav
+# voices/sura/cheerful.wav (optional)
+# voices/sura/reference_texts.json (optional)
+# voices/ravi/neutral.wav
+# voices/ravi/reference_texts.json (optional)
 ```
 
-Paths in TOML should follow the current rule and resolve relative to the TOML
-file. Keep the current single-reference configuration usable during migration
-or provide a clear conversion path. Validate nonempty IDs, readable WAV paths,
-profile structure, and required neutral fallback. Preserve the adapter's
+The configured directory resolves relative to the TOML file. Keep the current
+single-reference configuration usable during migration. Validate persona and
+emotion names, readable WAV paths, transcript manifests, and each persona's
+required neutral recording. Preserve the adapter's
 existing mono conversion and resampling unless experiments establish a native
 runtime requirement for stricter input properties. Transcripts must match the
 recorded audio when reference-code conditioning is used.
 
 ## Protocol direction
 
-Add an optional `emotion` (or consistently named `profile_id`) field to
-`start` and `synthesize`. Choose one field name for the protocol and document
-it; the catalog currently calls identifiers emotions, while the implementation
-selects voice profiles. Streaming turns capture the choice at `start` so later
-text chunks cannot change it.
+Add optional `persona_id` and `emotion_id` fields to `start` and `synthesize`.
+The generic emotion catalog contains no persona names. Persona folder names
+are selectable IDs, and each persona's WAV files define which emotion
+references it has. Streaming turns capture both values at `start`.
 
 Example:
 
 ```json
-{"type":"start","turn_id":"turn-2","emotion":"sad"}
+{"type":"start","turn_id":"turn-2","persona_id":"sura","emotion_id":"sadness"}
 {"type":"text","turn_id":"turn-2","text":"I miss those days."}
 {"type":"end","turn_id":"turn-2"}
 ```
 
-The service validates the ID before acquiring/starting synthesis and reports a
-protocol error for unknown or unconfigured profiles. Existing clients that
-omit the field retain neutral behavior once a neutral profile is configured.
-The one-shot CLI should accept an explicit optional profile selector while
-keeping `sura say "text"` behavior predictable.
+The service validates the persona before acquiring/starting synthesis. Unknown
+personas and unknown emotion IDs return protocol errors. A known emotion with
+no persona WAV selects neutral, and the
+`turn_started` response reports `effective_emotion_id` and
+`emotion_fallback`. One-shot CLI commands use `--persona-id` and `--emotion-id`
+for that synthesis; when starting the WebSocket server, those flags set defaults
+for turns whose client messages omit the fields.
 
 ## Implementation boundaries
 
-- `config.py`: parse and validate profile definitions, resolve TOML-relative
-  paths, redact transcript contents in displayed configuration, and handle
-  migration from the current single reference.
-- `speech.py`: extract profiles from the already loaded native model, retain
-  the native profile objects, and stream using a selected profile. Keep the
-  Qwen-specific profile arguments inside this adapter.
-- `service.py`: capture the selected profile in turn state, validate it at
-  turn start, and pass it through synthesis without changing cancellation or
-  queue semantics.
+- `config.py`: resolve configured persona directory, discover each persona's
+  emotion WAVs and transcript manifest, require neutral, redact transcripts,
+  and preserve migration from the single-reference setup.
+- `speech.py`: extract each reference once from one native model, select an
+  independent emotion reference when available, and fall back to the configured
+  default persona's neutral voice otherwise.
+- `service.py`: capture persona and emotion at turn start, report effective
+  emotion fallback in `turn_started`, and preserve cancellation and queue
+  behavior.
 - `app.py` and CLI: initialize configured profiles once and expose optional
-  one-shot selection.
-- `prompts/emotions.toml`: align profile-capable IDs with fixture filenames
-  and explain that catalog wording guidance does not itself control audio.
+  one-shot selection and WebSocket server defaults.
+- `prompts/emotions.toml`: keep generic emotion IDs and wording guidance
+  independent from persona names and recording availability.
 - Tests: use mocked native bindings and WebSocket boundaries for selection,
   defaults, validation, turn persistence, and one-model initialization. Keep
   WAV fixtures outside `tests/` and use the fixture helper for local assets.
@@ -165,10 +166,13 @@ configuration changes. Keep each step reviewable and do not stage or commit.
 Acceptance for the initial profile-selection implementation:
 
 - Multiple references are extracted once from one loaded CPU Qwen model.
-- A configured ID selects its profile consistently for both one-shot and
-  streaming turns; omitted ID selects configured neutral.
-- Unknown and unconfigured IDs fail clearly before audio generation.
-- The selected profile stays fixed for a turn, and stop behavior is unchanged.
+- A configured persona and available emotion select their reference for both
+  one-shot and streaming; omitted IDs select the configured persona and
+  emotion defaults.
+- Missing emotion references fall back to the configured default persona's
+  neutral reference; unknown personas fail clearly before audio generation.
+- The selected persona and requested emotion stay fixed for a turn, and stop
+  behavior is unchanged. Missing emotions use neutral without failing the turn.
 - Existing single-reference setup has a documented migration path.
 - Focused tests cover configuration and selection; the relevant suite is run
   once and its result is recorded in the project documentation.
@@ -178,8 +182,23 @@ Acceptance for the initial profile-selection implementation:
 ## Assets and privacy
 
 Reference recordings are local inputs, not application source. Keep the user's
-voice private. Keep premade emotion recordings outside public source and out of
-`tests/`; preserve their current fixture organization and provenance. Do not
+voice private unless explicitly selected by the user. The user selected
+`personas/default/neutral.wav` for repository inclusion. Keep premade Sura
+emotion recordings ignored and out of `tests/`; preserve provenance for any
+separate release review. Do not
 package recordings or model files with the application. A separately labeled
 optional release asset would require its own explicit decision and release
 review.
+
+
+## Current implementation status
+
+The implementation uses `tts.personas_dir`, discovers persona folders, and
+requires `neutral.wav` in each. WAV stems are emotion IDs; transcripts come
+from optional `reference_texts.json`. The old single-reference setting maps to the configured default persona's
+neutral voice. WebSocket messages use `persona_id` and `emotion_id`; CLI
+options are `--persona-id` and `--emotion-id`; in WebSocket server mode they
+set defaults for turns that omit the corresponding fields, while per-turn
+client values take precedence. A missing emotion falls back to the configured
+default persona's neutral WAV, and `turn_started` reports the effective
+persona and emotion. The generic emotion catalog has no persona names.

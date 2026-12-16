@@ -50,28 +50,29 @@ def quiet_native_output():
 
 
 class QwenSpeech:
-    def __init__(self, talker: Path, codec: Path, reference: Path, *,
+    def __init__(self, talker: Path, codec: Path, reference: Path | None = None, *,
                  reference_text: str = "", language: str = "english",
                  cpu_threads: int = 6, cpu_codec_threads: int = 6,
-                 cpu_stream_frames: int = 4):
+                 cpu_stream_frames: int = 4, voice_profiles=None, personas=None,
+                 default_persona_id: str = "default"):
         import qwentts_cpp_cpu
 
-        for label, path in (("talker GGUF", talker), ("codec GGUF", codec),
-                            ("reference WAV", reference)):
+        for label, path in (("talker GGUF", talker), ("codec GGUF", codec)):
             if not Path(path).is_file():
                 raise FileNotFoundError(f"{label} file does not exist: {path}")
+        profiles = dict(voice_profiles or {})
+        persona_profiles = {key: dict(value) for key, value in (personas or {}).items()}
+        if not profiles:
+            if reference is None:
+                if not persona_profiles:
+                    raise ValueError("a reference WAV or configured personas are required")
+            else:
+                profiles = {"neutral": (reference, reference_text)}
+        if profiles:
+            persona_profiles.setdefault(default_persona_id, {}).update(profiles)
         for label, path in (("talker", talker), ("codec", codec)):
             if Path(path).suffix.lower() != ".gguf":
                 raise ValueError(f"{label} model must be a GGUF file: {path}")
-        audio, rate = sf.read(reference, dtype="float32", always_2d=True)
-        if not len(audio) or rate <= 0:
-            raise ValueError(f"reference WAV contains no audio samples: {reference}")
-        mono = audio.mean(axis=1)
-        if rate != SAMPLE_RATE:
-            old_x = np.arange(len(mono), dtype=np.float64) / rate
-            new_len = round(len(mono) * SAMPLE_RATE / rate)
-            new_x = np.arange(new_len, dtype=np.float64) / SAMPLE_RATE
-            mono = np.interp(new_x, old_x, mono).astype(np.float32)
         if qwentts_cpp_cpu.CPU_ONLY is not True:
             raise RuntimeError("The installed Qwen native runtime is not CPU-only")
         self._native = qwentts_cpp_cpu.QwenTTS(
@@ -79,15 +80,56 @@ class QwenSpeech:
             cpu_codec_threads=cpu_codec_threads,
             cpu_stream_frames=cpu_stream_frames,
         )
-        self._voice = self._native.extract_voice_ref(mono)
-        self._reference_text = reference_text.strip() or None
+        self._voices = {}
+        for persona_id, emotions in persona_profiles.items():
+            if "neutral" not in emotions:
+                self._native.close()
+                raise ValueError(f"persona {persona_id!r} must configure a neutral voice")
+            self._voices[persona_id] = {}
+            for emotion_id, (profile_path, profile_text) in emotions.items():
+                if not Path(profile_path).is_file():
+                    self._native.close()
+                    raise FileNotFoundError(f"persona {persona_id!r} emotion {emotion_id!r} WAV does not exist: {profile_path}")
+                audio, rate = sf.read(profile_path, dtype="float32", always_2d=True)
+                if not len(audio) or rate <= 0:
+                    self._native.close()
+                    raise ValueError(f"persona {persona_id!r} emotion {emotion_id!r} WAV contains no audio samples")
+                mono = audio.mean(axis=1)
+                if rate != SAMPLE_RATE:
+                    old_x = np.arange(len(mono), dtype=np.float64) / rate
+                    new_len = round(len(mono) * SAMPLE_RATE / rate)
+                    new_x = np.arange(new_len, dtype=np.float64) / SAMPLE_RATE
+                    mono = np.interp(new_x, old_x, mono).astype(np.float32)
+                self._voices[persona_id][emotion_id] = (self._native.extract_voice_ref(mono), profile_text.strip() or None)
         self._language = language
+        if default_persona_id not in self._voices:
+            self._native.close()
+            raise ValueError(f"default persona {default_persona_id!r} is not configured")
+        self._default_persona_id = default_persona_id
 
-    def stream(self, text: str, cancellation: Event | None = None) -> Iterator[np.ndarray]:
-        voice_args = {"ref_spk_emb": self._voice.ref_spk_emb}
-        if self._reference_text:
-            voice_args.update(ref_codes=self._voice.ref_codes,
-                              ref_text=self._reference_text)
+    @property
+    def persona_ids(self) -> set[str]:
+        return set(self._voices)
+
+    def resolve_selection(self, persona_id: str, emotion_id: str) -> tuple[str, str]:
+        if persona_id not in self._voices:
+            raise ValueError(f"unknown persona: {persona_id}")
+        if emotion_id in self._voices[persona_id]:
+            return persona_id, emotion_id
+        return self._default_persona_id, "neutral"
+
+    def resolve_emotion(self, persona_id: str, emotion_id: str) -> str:
+        return self.resolve_selection(persona_id, emotion_id)[1]
+
+    def stream(self, text: str, cancellation: Event | None = None,
+               persona_id: str = "default", emotion_id: str = "neutral") -> Iterator[np.ndarray]:
+        if persona_id not in self._voices:
+            raise ValueError(f"unknown persona: {persona_id}")
+        resolved_persona, resolved_emotion = self.resolve_selection(persona_id, emotion_id)
+        voice, reference_text = self._voices[resolved_persona][resolved_emotion]
+        voice_args = {"ref_spk_emb": voice.ref_spk_emb}
+        if reference_text:
+            voice_args.update(ref_codes=voice.ref_codes, ref_text=reference_text)
         native_stream = self._native.stream(
             text=text,
             lang=self._language,

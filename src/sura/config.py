@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -13,6 +14,16 @@ class ConfigError(ValueError):
     """Invalid or incomplete Sura configuration."""
 
 
+_EMOTION_CATALOG = Path(__file__).parent / "prompts" / "emotions.toml"
+SUPPORTED_EMOTION_IDS = frozenset(tomllib.loads(_EMOTION_CATALOG.read_text(encoding="utf-8"))["emotions"])
+
+
+@dataclass(frozen=True)
+class VoiceProfile:
+    reference_wav: Path
+    reference_text: str = ""
+
+
 @dataclass(frozen=True)
 class AppConfig:
     host: str = "127.0.0.1"
@@ -21,6 +32,11 @@ class AppConfig:
     codec_gguf: Path | None = None
     voice_reference_wav: Path | None = None
     voice_reference_text: str = ""
+    voice_profiles: dict[str, VoiceProfile] | None = None
+    personas_dir: Path | None = None
+    default_persona_id: str = "default"
+    default_emotion_id: str = "neutral"
+    personas: dict[str, dict[str, VoiceProfile]] | None = None
     language: str = "english"
     cpu_threads: int = 6
     cpu_codec_threads: int = 6
@@ -43,6 +59,20 @@ class AppConfig:
             value = values[key]
             values[key] = str(value) if value is not None else None
         values["voice_reference_text"] = "<configured>" if self.voice_reference_text else ""
+        values["voice_profiles"] = {
+            key: {"reference_wav": str(profile.reference_wav),
+                  "reference_text": "<configured>" if profile.reference_text else ""}
+            for key, profile in (self.voice_profiles or {}).items()
+        }
+        values["personas_dir"] = str(self.personas_dir) if self.personas_dir else None
+        values["default_persona_id"] = self.default_persona_id
+        values["default_emotion_id"] = self.default_emotion_id
+        values["personas"] = {
+            persona_id: {emotion_id: {"reference_wav": str(profile.reference_wav),
+                                      "reference_text": "<configured>" if profile.reference_text else ""}
+                         for emotion_id, profile in emotions.items()}
+            for persona_id, emotions in (self.personas or {}).items()
+        }
         values["llm_api_key"] = "<configured>" if self.llm_api_key else ""
         return values
 
@@ -65,6 +95,9 @@ _FIELDS = {
     "codec_gguf": ("tts", "codec_gguf", "QWEN_CODEC_GGUF", Path, None),
     "voice_reference_wav": ("tts", "voice_reference_wav", "VOICE_REFERENCE_WAV", Path, None),
     "voice_reference_text": ("tts", "voice_reference_text", "VOICE_REFERENCE_TEXT", str, ""),
+    "personas_dir": ("tts", "personas_dir", "SURA_PERSONAS_DIR", Path, None),
+    "default_persona_id": ("tts", "default_persona_id", "SURA_DEFAULT_PERSONA_ID", str, "default"),
+    "default_emotion_id": ("tts", "default_emotion_id", "SURA_DEFAULT_EMOTION_ID", str, "neutral"),
     "language": ("tts", "language", "VOICE_LANGUAGE", str, "english"),
     "cpu_threads": ("tts", "cpu_threads", "QWEN_CPU_THREADS", int, 6),
     "cpu_codec_threads": ("tts", "cpu_codec_threads", "QWEN_CPU_CODEC_THREADS", int, 6),
@@ -112,6 +145,22 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
             for key, value in table.items():
                 full_section = f"{section}.{key}" if isinstance(value, dict) else section
                 if isinstance(value, dict):
+                    if section == "tts" and key == "voice_profiles":
+                        if not isinstance(value, dict):
+                            raise ConfigError("[tts.voice_profiles] must be a table")
+                        for profile_id, profile in value.items():
+                            if not isinstance(profile_id, str) or not profile_id.strip() or not isinstance(profile, dict):
+                                raise ConfigError("each voice profile must have a nonempty ID and table")
+                            unknown = set(profile) - {"reference_wav", "reference_text"}
+                            if unknown:
+                                raise ConfigError(f"unknown voice profile setting(s): {', '.join(sorted(unknown))}")
+                            if "reference_wav" not in profile:
+                                raise ConfigError(f"voice profile {profile_id!r} requires reference_wav")
+                            if not isinstance(profile["reference_wav"], str) or not profile["reference_wav"].strip():
+                                raise ConfigError(f"voice profile {profile_id!r} reference_wav must be a nonempty path")
+                            if "reference_text" in profile and not isinstance(profile["reference_text"], str):
+                                raise ConfigError(f"voice profile {profile_id!r} reference_text must be a string")
+                        continue
                     unknown_keys = set(value) - _ALLOWED_KEYS.get(full_section, set())
                 else:
                     unknown_keys = {key} - _ALLOWED_KEYS.get(full_section, set())
@@ -144,6 +193,43 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
                 raise ConfigError(f"invalid value for {name}: {raw!r}") from exc
         values[name] = raw
 
+    profiles = {}
+    tts = file_data.get("tts", {})
+    for profile_id, item in tts.get("voice_profiles", {}).items():
+        wav = Path(item["reference_wav"])
+        if not wav.is_absolute():
+            wav = Path(path).parent / wav
+        profiles[profile_id] = VoiceProfile(wav, str(item.get("reference_text", "")))
+    values["voice_profiles"] = profiles or None
+    personas: dict[str, dict[str, VoiceProfile]] = {}
+    persona_dir = values["personas_dir"]
+    if persona_dir is not None:
+        if not persona_dir.is_dir():
+            raise ConfigError(f"tts.personas_dir is not a directory: {persona_dir}")
+        for directory in sorted(persona_dir.iterdir()):
+            if not directory.is_dir():
+                continue
+            wav_files = list(directory.glob("*.wav"))
+            if not wav_files:
+                continue
+            manifest_path = directory / "reference_texts.json"
+            try:
+                transcripts = {}
+                if manifest_path.is_file():
+                    transcripts = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise ConfigError(f"invalid persona transcript manifest {manifest_path}: {exc}") from exc
+            emotions = {wav.stem: VoiceProfile(wav, str(transcripts.get(wav.stem, "")))
+                        for wav in wav_files}
+            if "neutral" not in emotions:
+                raise ConfigError(f"persona {directory.name!r} must contain neutral.wav")
+            personas[directory.name] = emotions
+    if profiles:
+        personas.setdefault(values["default_persona_id"], {}).update(profiles)
+    if not personas and values["voice_reference_wav"] is not None:
+        personas[values["default_persona_id"]] = {
+            "neutral": VoiceProfile(values["voice_reference_wav"], values["voice_reference_text"])}
+    values["personas"] = personas or None
     config = AppConfig(**values)
     validate_config(config)
     return config
@@ -162,17 +248,37 @@ def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -
         raise ConfigError("tts.cpu_stream_frames must be zero (automatic) or a positive integer")
     if config.segment_max_chars < 40:
         raise ConfigError("tts.segment_max_chars must be at least 40 characters")
+    if config.default_emotion_id not in SUPPORTED_EMOTION_IDS:
+        raise ConfigError(f"tts.default_emotion_id must be a supported emotion ID; got {config.default_emotion_id!r}")
     for key in ("batch_cpu_threads", "batch_cpu_codec_threads", "batch_cpu_stream_frames"):
         value = getattr(config, key)
         if value is not None and value < 0:
             raise ConfigError(f"tts.batch.{key.removeprefix('batch_')} must be zero or a positive integer")
     if config.llm_provider not in (None, "llama_cpp", "ollama"):
         raise ConfigError("llm.provider must be 'llama_cpp' or 'ollama'")
+    if config.voice_profiles:
+        if "neutral" not in config.voice_profiles:
+            raise ConfigError("tts.voice_profiles must configure a neutral profile")
+        for profile_id, profile in config.voice_profiles.items():
+            if (not profile_id.strip() or not profile.reference_wav.is_file()
+                    or profile.reference_wav.suffix.lower() != ".wav"):
+                raise ConfigError(f"voice profile {profile_id!r} requires a readable reference_wav")
+    if config.personas:
+        if config.default_persona_id not in config.personas:
+            raise ConfigError(f"tts.default_persona_id {config.default_persona_id!r} has no persona directory")
+        for persona_id, emotions in config.personas.items():
+            if not persona_id.strip() or "neutral" not in emotions:
+                raise ConfigError(f"persona {persona_id!r} must contain neutral.wav")
+            for emotion_id, profile in emotions.items():
+                if (not emotion_id.strip() or not profile.reference_wav.is_file()
+                        or profile.reference_wav.suffix.lower() != ".wav"):
+                    raise ConfigError(f"persona {persona_id!r} emotion {emotion_id!r} requires a readable WAV")
     if require_runtime_paths:
         missing = [label for label, value in (
             ("tts.talker_gguf / QWEN_TALKER_GGUF", config.talker_gguf),
             ("tts.codec_gguf / QWEN_CODEC_GGUF", config.codec_gguf),
-            ("tts.voice_reference_wav / VOICE_REFERENCE_WAV", config.voice_reference_wav),
         ) if value is None]
+        if not (config.voice_reference_wav or config.personas or config.voice_profiles):
+            missing.append("tts.voice_reference_wav / VOICE_REFERENCE_WAV or tts.personas_dir")
         if missing:
             raise ConfigError("required configuration missing: " + ", ".join(missing))

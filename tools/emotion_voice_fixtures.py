@@ -1,4 +1,4 @@
-"""List local premade emotion WAVs without storing them in the tests tree."""
+"""List local persona/emotion WAV fixtures without storing them in tests."""
 
 from __future__ import annotations
 
@@ -9,33 +9,36 @@ from typing import Iterator
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CATALOG = REPOSITORY_ROOT / "test-assets" / "voices" / "emotions" / "catalog.json"
+FIXTURE_ROOT = REPOSITORY_ROOT / "personas"
 
 
-def list_fixtures(root: Path = REPOSITORY_ROOT, dataset: str | None = None) -> Iterator[tuple[str, Path]]:
-    catalog_path = root / "test-assets" / "voices" / "emotions" / "catalog.json"
-    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    for item in catalog.get("datasets", []):
-        dataset_id = item["id"]
-        if dataset and dataset_id != dataset:
+def list_fixtures(root: Path = REPOSITORY_ROOT, persona: str | None = None) -> Iterator[tuple[str, Path]]:
+    fixture_root = root / "personas"
+    catalog = json.loads((fixture_root / "catalog.json").read_text(encoding="utf-8"))
+    allowed_emotions = set(catalog.get("emotion_ids", []))
+    for directory in sorted(path for path in fixture_root.iterdir() if path.is_dir()):
+        if persona and directory.name != persona:
             continue
-        directory = root / "test-assets" / "voices" / "emotions" / item["directory"]
         for path in sorted(directory.glob("*.wav")):
-            yield dataset_id, path
+            if not allowed_emotions or path.stem in allowed_emotions:
+                yield directory.name, path
 
 
 def main(argv: list[str] | None = None) -> int:
-    catalog = json.loads(DEFAULT_CATALOG.read_text(encoding="utf-8"))
+    catalog = json.loads((FIXTURE_ROOT / "catalog.json").read_text(encoding="utf-8"))
+    personas = sorted(path.name for path in FIXTURE_ROOT.iterdir()
+                      if path.is_dir() and path.name != "default")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", choices=[item["id"] for item in catalog["datasets"]])
+    parser.add_argument("--persona", choices=personas, help="limit output to one persona directory")
     parser.add_argument("--paths-only", action="store_true", help="print paths for shell use")
     args = parser.parse_args(argv)
-    found = list(list_fixtures(dataset=args.dataset))
+    found = list(list_fixtures(persona=args.persona))
     if not found:
-        print("No local emotion WAV fixtures found. See test-assets/voices/emotions/README.md.")
+        print("No persona WAV files found. See personas/README.md.")
         return 1
-    for dataset_id, path in found:
-        print(path.relative_to(REPOSITORY_ROOT) if args.paths_only else f"{dataset_id}\t{path.relative_to(REPOSITORY_ROOT)}")
+    for persona_id, path in found:
+        print(path.relative_to(REPOSITORY_ROOT) if args.paths_only else
+              f"{persona_id}\t{path.stem}\t{path.relative_to(REPOSITORY_ROOT)}")
     return 0
 
 

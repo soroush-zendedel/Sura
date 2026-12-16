@@ -10,26 +10,21 @@ The user creates commits; do not stage or commit changes.
 
 ## Agreed direction
 
-Sura will eventually let a client select a configured voice profile with a
-stable emotion ID. The ID is associated with a reference recording and remains
-fixed for the whole turn. Sura owns profile selection; the TTS adapter owns
-rendering. The WebSocket protocol should not expose Qwen-specific profile
-details.
+The client selects a persona and emotion. Persona directory names are stable
+persona IDs; WAV stems are generic emotion IDs. Both choices stay fixed for a
+turn. The emotion catalog contains no persona names.
 
-This remains experimental. The current Base GGUF runtime has no instruction
-channel, and profile references have not yet been shown to reliably produce
-audible emotional delivery. Call this **voice-profile selection** until the
-real CPU comparisons support stronger claims.
+The Base GGUF runtime has no instruction channel. The user heard the intended
+emotions in the first four-reference comparison and preferred independent
+references. Keep claims scoped to those tested recordings.
 
 ## Assets and identifiers
 
-The local, ignored fixture dataset is
-`test-assets/voices/emotions/emotional_wavs/`. It contains one speaker's
-emotion-labeled WAVs and `reference_texts.json`, with a transcript for each
-recording. The files are local-only and must stay out of public source and
-`tests/`. Use `python tools/emotion_voice_fixtures.py --dataset emotional_wavs`
-to enumerate them. The fixture filenames are the selected candidate profile
-IDs; do not rename the recordings.
+The local, ignored fixture folder is `personas/sura/`. It contains emotion-labeled WAVs and
+`reference_texts.json`. The recordings remain ignored local fixtures. The user
+selected `personas/default/neutral.wav` as the repository's default voice.
+Use `python tools/emotion_voice_fixtures.py --persona sura` to enumerate Sura
+fixtures. Every discovered persona needs `neutral.wav`.
 
 The packaged prompt catalog, `src/sura/prompts/emotions.toml`, now includes
 the fixture-matching labels in addition to the prior general labels (`warm`,
@@ -41,56 +36,95 @@ verbatim in the profile mapping and make any aliases explicit.
 
 ## Current implementation boundary
 
-The app still supports one `tts.voice_reference_wav` and
-`tts.voice_reference_text`. `QwenSpeech` loads one reference, converts it to
-mono 24 kHz, extracts one voice reference, and reuses it. There is no
-`[tts.voice_profiles.*]` parser, per-turn profile field, or CLI profile option
-yet. The ignored local `sura.toml` was not changed; preserve its model and
-private voice paths. The tracked `sura.example.toml` remains on the currently
-supported single-reference schema.
+The app supports `tts.personas_dir`, which points to a directory of persona
+folders. Each folder contains `neutral.wav`, optional emotion-named WAVs, and
+optional `reference_texts.json`. The legacy single-reference configuration
+maps to `<default_persona_id>/neutral`. Default selection comes from
+`tts.default_persona_id` or `SURA_DEFAULT_PERSONA_ID`. WebSocket `start` and
+`synthesize` accept `persona_id` and `emotion_id`; the CLI uses `--persona-id`
+and `--emotion-id` for one-shot synthesis and as defaults when launching the
+WebSocket server. Client-supplied per-turn values override server defaults.
+Missing emotions fall back to the configured default persona's neutral
+reference. Keep ignored local paths intact.
 
-The fixture catalog at `test-assets/voices/emotions/catalog.json` has a local
-uncommitted edit selecting the `emotional_wavs` dataset. Preserve that edit.
-Its JSON was checked after the user fixed a trailing comma.
+`personas/catalog.json` lists generic emotion IDs only, without persona names.
+`tts.default_persona_id` (default `default`, override with
+`SURA_DEFAULT_PERSONA_ID`) selects the global neutral fallback.
+`tts.default_emotion_id` (default `neutral`, override with
+`SURA_DEFAULT_EMOTION_ID`) selects the emotion used when a CLI command or
+WebSocket turn omits one. Every persona folder needs `neutral.wav`; a missing
+known emotion uses the configured fallback persona's neutral WAV. The user's
+ignored `sura.toml` points to the new root `personas/` directory.
 
-## Changes already present on the branch
+## Working-tree changes
 
-- `docs/emotion-voice-profile-selection.md` describes the design and proposed
-  migration, runtime experiment, protocol behavior, boundaries, and privacy
-  rules.
-- `src/sura/prompts/emotions.toml` has added fixture-matching prompt labels.
-- `test-assets/voices/emotions/catalog.json` reflects the selected local
-  fixture dataset; it was already modified by the user.
-- `sura.example.toml` has a small edit; review it in `git diff` before deciding
-  whether it is intended or should be retained.
+The persona discovery, global fallback, fixture helper, protocol, docs, and
+tests are working-tree changes. `personas/default/neutral.wav` is explicitly
+selected by the user for repository inclusion. Premade `personas/sura/*.wav`
+remain ignored local fixtures. Nothing is staged or committed.
 
-These are working-tree changes, not committed. Inspect `git status` before
-editing, and preserve all existing changes.
+## Verification status
 
-## Next steps
+- Persona discovery, neutral requirements, fallback resolution, and selection
+  are covered by implementation and focused tests; see `docs/project-plan.md`.
+- The real CPU comparison covered four IDs and one text. User listening found
+  the intended emotions clear, with independent profile conditioning preferred.
+- Keep broader audible-emotion claims qualified; other profiles and listening
+  conditions have not been compared.
 
-1. Inspect the installed `qwentts_cpp_cpu` version and `extract_voice_ref()`
-   return type. Confirm which values can be retained and which arguments
-   `stream()` actually accepts.
-2. Run a local CPU experiment with the existing fixtures, starting with
-   `neutral` plus a few varied labels. Compare complete independent profiles
-   with shared neutral speaker embedding plus selected reference codes, only
-   where the actual native API supports both. Use identical synthesis text,
-   accurate matching transcripts, and record commands, versions, and
-   observations.
-3. Decide the profile ID field name and alias policy. Preserve fixture IDs as
-   profile IDs even if catalog wording uses related terms.
-4. Once feasible, update the authoritative `docs/project-plan.md` with an
-   explicitly scoped phase/task. Phase 3 still has performance work open and
-   Phase 4 is next; do not silently reorder the project phases.
-5. Implement profile config with TOML-relative paths and a documented path
-   from the existing single-reference configuration. Initialize profiles
-   against one model instance; add profile selection to one-shot and streaming
-   turns; preserve stop guarantees and model serialization.
-6. Add focused mocked tests for configuration, default neutral, unknown IDs,
-   turn persistence, one-shot selection, and one model initialization. Keep
-   audio assets out of `tests/`. Run the relevant focused suite once and
-   record the result and real-runtime limits in the phase documentation.
+## Native API and CPU comparison (2026-12-16)
+
+- Runtime: `realtimetts-qwen-native-cpu==0.4.2`, `CPU_ONLY=True`; native
+  library reports qwentts.cpp commit `4d80a09` (2026-09-27).
+- `extract_voice_ref()` returns reusable `VoiceRef` arrays:
+  `ref_spk_emb` (`float32`, shape `[1024]`) and `ref_codes` (`int32`, shape
+  `[16, T]`). The binding copies both out of native memory.
+- `stream()` accepts both arrays and `ref_text`; its validation requires
+  `ref_spk_emb` alongside codes and a nonempty transcript with codes. Both
+  tested conditioning strategies are therefore supported by the installed
+  binding.
+- Used the configured local Base Q4_K_M talker and 12 Hz Q4_K_M tokenizer,
+  CPU settings 6/6/4, fixture IDs `neutral`, `calm`, `cheerful`, and `anger`,
+  each matching transcript from `reference_texts.json`, and identical target
+  text: “The meeting starts in ten minutes. I have the notes ready, and we can
+  decide what to do next.”
+- Generated one PCM16 mono 24 kHz WAV for each ID under each strategy in
+  `/tmp/sura-voice-profile-experiment/`. `independent` uses each fixture's
+  embedding and codes; `shared_neutral` uses the neutral embedding and each
+  fixture's codes. All eight generations completed without API errors.
+- The user listened to the outputs and reported that both strategies were
+  close and conveyed the correct intended emotion; independent profiles
+  sounded somewhat better. This is a positive initial listening result for
+  these four fixtures, this target text, and this Base runtime. It is not a
+  blinded or repeated evaluation and does not establish results for every
+  profile or listening condition. Prefer independent per-profile conditioning
+  as the initial implementation default, while keeping the observed
+  difference qualified as the user's subjective comparison.
+- Generation RTF varied by fixture and strategy (roughly 1.2–2.4 in this run);
+  the short, stochastic sample is not a controlled performance benchmark.
 
 Do not treat the fixture set as a distributable asset. Its provenance and
 license need review before any separate public release asset is considered.
+
+## Implementation test result
+
+`PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v` passed 26
+tests. Coverage includes persona discovery and neutral requirements, one native
+model with multiple extracted references, persona/emotion selection, neutral
+fallback, unknown-ID rejection, per-turn selection, and stop behavior.
+
+Real CPU smoke commands:
+
+```bash
+venv/bin/python runners/persona_runtime_smoke.py \
+  --persona sura --emotion cheerful \
+  --output /tmp/sura-persona-cheerful-moved-layout.wav
+venv/bin/python runners/persona_runtime_smoke.py \
+  --persona default --emotion neutral \
+  --output /tmp/sura-default-neutral-moved-layout.wav
+```
+
+The first loaded all discovered persona references and generated Sura cheerful
+audio; the second generated using the chosen default voice. Both generated
+valid mono PCM16 24 kHz WAVs. The Ravi fallback path is covered by mocked
+selection tests; real second-persona audio and listening remain open.
