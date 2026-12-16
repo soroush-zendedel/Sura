@@ -140,8 +140,11 @@ for _section, _key, _env, _converter, _default in _FIELDS.values():
 
 def load_config(*, config_path: str | Path | None = None, overrides: dict[str, Any] | None = None,
                 environ: dict[str, str] | None = None) -> AppConfig:
-    """Merge defaults, TOML, environment, then explicit CLI overrides."""
-    env = os.environ if environ is None else environ
+    """Merge defaults, TOML, .env, process environment, then CLI overrides."""
+    process_env = os.environ if environ is None else environ
+    env_file = Path.cwd() / ".env"
+    env = _read_env_file(env_file)
+    env.update(process_env)
     path = config_path or env.get("SURA_CONFIG")
     if path is None and (Path.cwd() / "sura.toml").is_file():
         path = Path.cwd() / "sura.toml"
@@ -259,6 +262,32 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
     config = AppConfig(**values)
     validate_config(config)
     return config
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    """Read simple KEY=VALUE entries from optional dotenv-style file."""
+    if not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise ConfigError(f"cannot read environment file {path}: {exc}") from exc
+    for line_number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped[7:].lstrip()
+        key, separator, value = stripped.partition("=")
+        key = key.strip()
+        if not separator or not key or not key.replace("_", "").isalnum():
+            raise ConfigError(f"invalid entry in {path} at line {line_number}; expected KEY=VALUE")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key] = value
+    return values
 
 
 def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -> None:

@@ -1,4 +1,5 @@
 import contextlib
+import importlib
 import io
 import tempfile
 import unittest
@@ -10,6 +11,20 @@ from sura.config import AppConfig, ConfigError, VoiceProfile, _bundled_personas_
 
 
 class ConfigTests(unittest.TestCase):
+    def test_dotenv_is_optional_and_process_environment_takes_priority(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            dotenv = root / ".env"
+            dotenv.write_text("SURA_PORT=9001\nSURA_HOST=0.0.0.0\n", encoding="utf-8")
+            config_file = root / "empty.toml"
+            config_file.write_text("", encoding="utf-8")
+            with patch("sura.config.Path.cwd", return_value=root):
+                merged = load_config(config_path=config_file, environ={"SURA_PORT": "9002"})
+                absent = load_config(config_path=config_file, environ={})
+        self.assertEqual(merged.port, 9002)
+        self.assertEqual(merged.host, "0.0.0.0")
+        self.assertEqual(absent.port, 9001)
+
     def test_paragraph_mode_defaults_on_and_can_be_set_by_environment(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_file = Path(temp_dir) / "empty.toml"
@@ -167,7 +182,8 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("private transcript", output.getvalue())
 
     def test_clean_cache_runs_without_loading_runtime_config(self):
-        with patch("sura.speech.clean_voice_cache",
+        speech_module = importlib.import_module("sura.speech")
+        with patch.object(speech_module, "clean_voice_cache",
                    return_value=(Path("/tmp/sura-cache"), 2, 128)) as clean_cache, \
                 patch("sura.app._load") as load_config, \
                 contextlib.redirect_stdout(io.StringIO()) as output:
@@ -178,9 +194,10 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("2 cached voice files", output.getvalue())
 
     def test_list_cache_runs_without_loading_runtime_config(self):
+        speech_module = importlib.import_module("sura.speech")
         rows = [{"persona_id": "sura", "emotion_id": "cheerful",
                  "reference_wav": "/voices/sura/cheerful.wav", "cache_key": "abc123"}]
-        with patch("sura.speech.list_voice_cache",
+        with patch.object(speech_module, "list_voice_cache",
                    return_value=(Path("/tmp/sura-cache"), rows)) as list_cache, \
                 patch("sura.app._load") as load_config, \
                 contextlib.redirect_stdout(io.StringIO()) as output:
@@ -218,9 +235,10 @@ class ConfigTests(unittest.TestCase):
         speech = type("Speech", (), {"cache_stats": {"loaded": 0, "created": 3,
                                                         "uncached": 0},
                                       "close": lambda _self: None})()
-        with patch("sura.speech.QwenSpeech", return_value=speech) as constructor, \
-                patch("sura.speech.quiet_native_output", side_effect=lambda: contextlib.nullcontext()), \
-                patch("sura.speech.voice_cache_dir", return_value=Path("/tmp/sura-cache")), \
+        speech_module = importlib.import_module("sura.speech")
+        with patch.object(speech_module, "QwenSpeech", return_value=speech) as constructor, \
+                patch.object(speech_module, "quiet_native_output", side_effect=lambda: contextlib.nullcontext()), \
+                patch.object(speech_module, "voice_cache_dir", return_value=Path("/tmp/sura-cache")), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(_cache_persona_profiles(config), 0)
 
@@ -229,6 +247,7 @@ class ConfigTests(unittest.TestCase):
                          {"neutral", "cheerful"})
 
     def test_server_cli_persona_and_emotion_set_websocket_defaults(self):
+        service_module = importlib.import_module("sura.service")
         config = AppConfig(
             default_persona_id="default",
             default_emotion_id="calm",
@@ -238,7 +257,7 @@ class ConfigTests(unittest.TestCase):
         with patch("sura.app._load", return_value=config), \
                 patch("sura.app._complete_runtime_config", return_value=config), \
                 patch("sura.app.validate_config"), \
-                patch("sura.service.run_server") as run_server:
+                patch.object(service_module, "run_server") as run_server:
             self.assertEqual(main(["--persona-id", "sura", "--emotion-id", "cheerful"]), 0)
         run_server.assert_called_once_with(
             config, default_persona_id="sura", default_emotion_id="cheerful"
@@ -246,7 +265,7 @@ class ConfigTests(unittest.TestCase):
         with patch("sura.app._load", return_value=config), \
                 patch("sura.app._complete_runtime_config", return_value=config), \
                 patch("sura.app.validate_config"), \
-                patch("sura.service.run_server") as run_server:
+                patch.object(service_module, "run_server") as run_server:
             self.assertEqual(main([]), 0)
         run_server.assert_called_once_with(
             config, default_persona_id="default", default_emotion_id="calm"
