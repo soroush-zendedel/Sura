@@ -34,6 +34,12 @@ include = ["sura*"]
 [tool.setuptools.package-data]
 sura = ["prompts/*.md", "prompts/*.toml"]
 
+[tool.setuptools.data-files]
+"share/sura/personas/default" = [
+    "personas/default/neutral.wav",
+    "personas/default/LICENSE.md",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

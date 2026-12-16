@@ -16,8 +16,8 @@ Soroush Zendedel grants you a non-exclusive, worldwide, royalty-free permission
 to:
 
 1. copy and redistribute the unmodified `neutral.wav` only as part of the Sura
-   source project and its source archives, with this notice kept alongside it;
-   and
+   source project, its source archives, and official Sura application packages
+   (including wheels), with this notice kept alongside it; and
 2. use the recording as Qwen reference audio to generate speech for a
    non-commercial AI assistant running with Sura.
 
@@ -30,8 +30,9 @@ Zendedel”** when redistributing it.
 You may not use this recording or a voice derived from it for commercial
 advantage or monetary compensation. This includes using it in a paid product
 or service, or to provide a paid voice-generation service. You may not sell,
-sublicense, or redistribute the WAV separately from the Sura source project,
-or use it to train a model, create a reusable voice model, or make a dataset.
+sublicense, or redistribute the WAV independently of the Sura project and
+official package distributions permitted above, or use it to train a model,
+create a reusable voice model, or make a dataset.
 
 Use the generated voice as the voice of an AI assistant only. Do not present
 generated audio as Soroush Zendedel speaking, as a statement or endorsement by

@@ -38,7 +38,9 @@ verbatim in the profile mapping and make any aliases explicit.
 
 The app supports `tts.personas_dir`, which points to a directory of persona
 folders. Each folder contains `neutral.wav`, optional emotion-named WAVs, and
-optional `reference_texts.json`. The legacy single-reference configuration
+optional `reference_texts.json`. If no custom persona directory or voice
+reference is configured, Sura discovers its bundled default voice automatically;
+user voice references are optional. The legacy single-reference configuration
 maps to `<default_persona_id>/neutral`. Default selection comes from
 `tts.default_persona_id` or `SURA_DEFAULT_PERSONA_ID`. WebSocket `start` and
 `synthesize` accept `persona_id` and `emotion_id`; the CLI uses `--persona-id`

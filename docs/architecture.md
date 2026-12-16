@@ -56,8 +56,12 @@ able to interrupt work inside a native call.
 environment variables, and command-line overrides in increasing precedence.
 Sura listens on `127.0.0.1:3333` by default. It automatically reads
 `./sura.toml` when present; `--config` or `SURA_CONFIG` selects another file.
-Missing model and voice paths are prompted for in an interactive terminal, and
-`sura setup` saves them into a TOML file. The CLI also supports one-shot text
+Missing model paths are prompted for in an interactive terminal. If both GGUF
+paths are missing, Sura offers to download its tested Qwen3-TTS 0.6B Base
+Q4_K_M pair from Hugging Face; declining or a failed download returns to local
+path entry. `sura setup` saves the resulting settings into a TOML file. Sura
+discovers its licensed bundled default voice automatically; a user's own
+reference WAV is optional. The CLI also supports one-shot text
 and text-file input with `sura say`, plus LLM-backed prompts when a provider,
 URL, and model are configured. Both CLI modes write a WAV in the current
 working directory. Relative model and voice paths in TOML are resolved against

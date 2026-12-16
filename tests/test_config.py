@@ -5,19 +5,103 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sura.app import main
-from sura.config import AppConfig, ConfigError, load_config
+from sura.app import _complete_runtime_config, main
+from sura.config import AppConfig, ConfigError, VoiceProfile, _bundled_personas_dir, load_config
 
 
 class ConfigTests(unittest.TestCase):
-    def test_defaults_are_portable_and_localhost_only(self):
+    def test_defaults_use_bundled_voice_without_prompting_for_user_audio(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_file = Path(temp_dir) / "empty.toml"
             config_file.write_text("", encoding="utf-8")
             config = load_config(config_path=config_file, environ={})
-        self.assertEqual(config, AppConfig())
+        expected_personas = Path(__file__).resolve().parents[1] / "personas"
+        self.assertIsNone(config.personas_dir)
+        self.assertEqual(config.personas["default"]["neutral"].reference_wav,
+                         expected_personas / "default" / "neutral.wav")
+        self.assertEqual(config.default_persona_id, "default")
         self.assertEqual(config.host, "127.0.0.1")
         self.assertEqual(config.port, 3333)
+
+    def test_explicit_user_reference_overrides_bundled_default(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config_file = root / "empty.toml"
+            config_file.write_text("", encoding="utf-8")
+            own_voice = root / "my-voice.wav"
+            own_voice.write_bytes(b"my voice")
+            config = load_config(config_path=config_file,
+                                 environ={"VOICE_REFERENCE_WAV": str(own_voice)})
+        self.assertIsNone(config.personas_dir)
+        self.assertEqual(config.personas["default"]["neutral"].reference_wav, own_voice)
+
+    def test_installed_application_discovers_its_data_files_personas(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            prefix = Path(temp_dir)
+            installed_module = prefix / "lib/python3/site-packages/sura/config.py"
+            installed_module.parent.mkdir(parents=True)
+            installed_personas = prefix / "share/sura/personas"
+            default_dir = installed_personas / "default"
+            default_dir.mkdir(parents=True)
+            (default_dir / "neutral.wav").write_bytes(b"voice")
+            with patch("sura.config.__file__", str(installed_module)), \
+                    patch("sura.config.sysconfig.get_path", return_value=str(prefix)):
+                self.assertEqual(_bundled_personas_dir(), installed_personas)
+
+    def test_setup_downloads_tested_model_pair_after_user_accepts(self):
+        config = AppConfig(personas={
+            "default": {"neutral": VoiceProfile(Path("neutral.wav"))},
+        })
+        talker = Path("/cache/qwen-talker-0.6b-base-Q4_K_M.gguf")
+        codec = Path("/cache/qwen-tokenizer-12hz-Q4_K_M.gguf")
+        fake_stdin = type("Input", (), {"isatty": lambda self: True})()
+        with patch("sura.app._resolve_recommended_gguf_pair",
+                   side_effect=[FileNotFoundError("not cached"), (talker, codec)]) as resolve, \
+                patch("sura.app.sys.stdin", fake_stdin), \
+                patch("builtins.input", return_value="yes"):
+            completed = _complete_runtime_config(config)
+        self.assertEqual(completed.talker_gguf, talker)
+        self.assertEqual(completed.codec_gguf, codec)
+        self.assertEqual(resolve.call_args_list[0].kwargs, {"local_files_only": True})
+        self.assertEqual(resolve.call_args_list[1].kwargs, {"local_files_only": False})
+
+    def test_declining_model_download_falls_back_to_manual_paths(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            talker = root / "custom-talker.gguf"
+            codec = root / "custom-codec.gguf"
+            talker.write_bytes(b"talker")
+            codec.write_bytes(b"codec")
+            config = AppConfig(personas={
+                "default": {"neutral": VoiceProfile(Path("neutral.wav"))},
+            })
+            fake_stdin = type("Input", (), {"isatty": lambda self: True})()
+            with patch("sura.app._resolve_recommended_gguf_pair",
+                       side_effect=FileNotFoundError("not cached")), \
+                    patch("sura.app.sys.stdin", fake_stdin), \
+                    patch("builtins.input", side_effect=["n", str(talker), str(codec)]):
+                completed = _complete_runtime_config(config)
+        self.assertEqual(completed.talker_gguf, talker)
+        self.assertEqual(completed.codec_gguf, codec)
+
+    def test_failed_model_download_falls_back_to_manual_paths(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            talker = root / "custom-talker.gguf"
+            codec = root / "custom-codec.gguf"
+            talker.write_bytes(b"talker")
+            codec.write_bytes(b"codec")
+            config = AppConfig(personas={
+                "default": {"neutral": VoiceProfile(Path("neutral.wav"))},
+            })
+            fake_stdin = type("Input", (), {"isatty": lambda self: True})()
+            with patch("sura.app._resolve_recommended_gguf_pair",
+                       side_effect=[FileNotFoundError("not cached"), OSError("offline")]), \
+                    patch("sura.app.sys.stdin", fake_stdin), \
+                    patch("builtins.input", side_effect=["y", str(talker), str(codec)]):
+                completed = _complete_runtime_config(config)
+        self.assertEqual(completed.talker_gguf, talker)
+        self.assertEqual(completed.codec_gguf, codec)
 
     def test_precedence_is_cli_then_environment_then_toml_then_default(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -155,13 +239,15 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_file = Path(temp_dir) / "empty.toml"
             config_file.write_text("", encoding="utf-8")
-            with patch.dict("os.environ", {"SURA_CONFIG": str(config_file)}, clear=True):
+            with patch.dict("os.environ", {"SURA_CONFIG": str(config_file)}, clear=True), \
+                    patch("sura.app._resolve_recommended_gguf_pair",
+                          side_effect=FileNotFoundError("not cached")):
                 with contextlib.redirect_stderr(stderr):
                     with self.assertRaises(SystemExit) as result:
                         main([])
         self.assertEqual(result.exception.code, 2)
         self.assertIn("QWEN_TALKER_GGUF", stderr.getvalue())
-        self.assertIn("VOICE_REFERENCE_WAV", stderr.getvalue())
+        self.assertNotIn("VOICE_REFERENCE_WAV", stderr.getvalue())
 
 
 if __name__ == "__main__":

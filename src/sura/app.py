@@ -21,6 +21,10 @@ from pathlib import Path
 
 from .config import AppConfig, ConfigError, SUPPORTED_EMOTION_IDS, load_config, validate_config
 
+RECOMMENDED_QWEN_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+RECOMMENDED_QWEN_QUANT = "Q4_K_M"
+RECOMMENDED_QWEN_REPO = "Serveurperso/Qwen3-TTS-GGUF"
+
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -119,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         config_path = _config_destination(args)
         if not config_path.is_file() and sys.stdin.isatty() and not args.show_config:
             print(f"No Sura config found at {config_path}.")
-            print("Let's configure the required Qwen model and voice files.\n")
+            print("Let's configure the required Qwen model files. Sura includes a default voice.\n")
         config = _complete_runtime_config(config, save_to=config_path)
         validate_config(config, require_runtime_paths=True)
         selected_emotion_id = (args.emotion_id if args.emotion_id is not None
@@ -438,6 +442,19 @@ def _config_destination(args: argparse.Namespace) -> Path:
     return Path(configured).expanduser() if configured else Path.cwd() / "sura.toml"
 
 
+def _resolve_recommended_gguf_pair(*, local_files_only: bool) -> tuple[Path, Path]:
+    """Use the GGUF resolver shipped with Sura's native CPU runtime."""
+    from qwentts_cpp_cpu.models import resolve_gguf_paths
+
+    talker, codec = resolve_gguf_paths(
+        RECOMMENDED_QWEN_MODEL,
+        quant=RECOMMENDED_QWEN_QUANT,
+        repo_id=RECOMMENDED_QWEN_REPO,
+        local_files_only=local_files_only,
+    )
+    return Path(talker), Path(codec)
+
+
 def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) -> AppConfig:
     required = [
         ("Qwen talker GGUF path (QWEN_TALKER_GGUF)", "talker_gguf", config.talker_gguf,
@@ -467,7 +484,41 @@ def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) 
             missing.append((label, name))
     if not missing:
         return config
-    if not sys.stdin.isatty():
+
+    values = {
+        "talker_gguf": config.talker_gguf,
+        "codec_gguf": config.codec_gguf,
+        "voice_reference_wav": config.voice_reference_wav,
+    }
+    missing_model_names = {name for _, name in missing
+                           if name in ("talker_gguf", "codec_gguf")}
+    if missing_model_names == {"talker_gguf", "codec_gguf"}:
+        model_pair = None
+        try:
+            model_pair = _resolve_recommended_gguf_pair(local_files_only=True)
+        except Exception:
+            # The normal first-run prompt below offers to fetch it if needed.
+            pass
+        if model_pair is not None:
+            print(f"Using cached {RECOMMENDED_QWEN_MODEL} ({RECOMMENDED_QWEN_QUANT}).")
+        elif sys.stdin.isatty():
+            print(f"Sura can download {RECOMMENDED_QWEN_MODEL} ({RECOMMENDED_QWEN_QUANT})")
+            print(f"from Hugging Face repository {RECOMMENDED_QWEN_REPO}.")
+            print("The files total about 884 MB and are stored in the Hugging Face cache.")
+            answer = input("Download the model now? [y/N] ").strip().lower()
+            if answer in {"y", "yes"}:
+                try:
+                    model_pair = _resolve_recommended_gguf_pair(local_files_only=False)
+                    print("Qwen model download completed.")
+                except Exception as exc:
+                    print(f"Model download failed ({exc}). Enter local GGUF paths instead.",
+                          file=sys.stderr)
+        if model_pair is not None:
+            values["talker_gguf"], values["codec_gguf"] = model_pair
+            missing = [(label, name) for label, name in missing
+                       if name not in ("talker_gguf", "codec_gguf")]
+
+    if missing and not sys.stdin.isatty():
         env_names = {
             "talker_gguf": "QWEN_TALKER_GGUF",
             "codec_gguf": "QWEN_CODEC_GGUF",
@@ -479,11 +530,6 @@ def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) 
             "variables, provide a TOML file, or run 'sura setup'"
         )
 
-    values = {
-        "talker_gguf": config.talker_gguf,
-        "codec_gguf": config.codec_gguf,
-        "voice_reference_wav": config.voice_reference_wav,
-    }
     for label, name in missing:
         print(f"{label}\n  {hints[name]}\n  Example: {examples[name]}")
         while True:
@@ -565,13 +611,13 @@ def _write_config(path: Path, config: AppConfig) -> None:
     if config.personas_dir is not None:
         lines.extend((
             f"personas_dir = {json.dumps(str(config.personas_dir.resolve()))}",
-            f"default_persona_id = {json.dumps(config.default_persona_id)}",
         ))
-    else:
+    elif config.voice_reference_wav is not None:
         lines.extend((
             f"voice_reference_wav = {json.dumps(str(Path(config.voice_reference_wav).resolve()))}",
             f"voice_reference_text = {json.dumps(config.voice_reference_text)}",
         ))
+    lines.append(f"default_persona_id = {json.dumps(config.default_persona_id)}")
     lines.append(f"default_emotion_id = {json.dumps(config.default_emotion_id)}")
     lines.extend((
         f"language = {json.dumps(config.language)}",

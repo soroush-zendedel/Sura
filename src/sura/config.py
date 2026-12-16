@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import json
+import site
+import sysconfig
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -16,6 +18,19 @@ class ConfigError(ValueError):
 
 _EMOTION_CATALOG = Path(__file__).parent / "prompts" / "emotions.toml"
 SUPPORTED_EMOTION_IDS = frozenset(tomllib.loads(_EMOTION_CATALOG.read_text(encoding="utf-8"))["emotions"])
+
+
+def _bundled_personas_dir() -> Path | None:
+    """Find personas shipped with the source tree or installed Sura package."""
+    candidates = (
+        Path(__file__).resolve().parents[2] / "personas",
+        Path(sysconfig.get_path("data")) / "share" / "sura" / "personas",
+        Path(site.getuserbase()) / "share" / "sura" / "personas",
+    )
+    for candidate in candidates:
+        if (candidate / "default" / "neutral.wav").is_file():
+            return candidate.resolve()
+    return None
 
 
 @dataclass(frozen=True)
@@ -203,6 +218,13 @@ def load_config(*, config_path: str | Path | None = None, overrides: dict[str, A
     values["voice_profiles"] = profiles or None
     personas: dict[str, dict[str, VoiceProfile]] = {}
     persona_dir = values["personas_dir"]
+    # Explicit custom references remain an opt-in replacement. Otherwise use
+    # the project's licensed default voice when the caller supplied no persona
+    # directory or profile configuration.
+    if (persona_dir is None and not profiles
+            and values["voice_reference_wav"] is None):
+        # Keep this implicit so generated config does not pin an installation path.
+        persona_dir = _bundled_personas_dir()
     if persona_dir is not None:
         if not persona_dir.is_dir():
             raise ConfigError(f"tts.personas_dir is not a directory: {persona_dir}")

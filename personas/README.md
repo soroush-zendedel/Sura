@@ -12,10 +12,11 @@ persona and emotion in `turn_started`.
 The `sura/` recordings are local premade development fixtures. They remain
 out of public source and `tests/` pending a separate asset-release decision.
 The user's explicitly selected `default/neutral.wav` is intentionally kept in
-the repository under its own [asset license](default/LICENSE.md); the project
-Apache license applies to source code, not that recording. Qwen models and reference files are configured through
-`sura.toml`; a persona folder is discovered at startup when it is below the
-configured `tts.personas_dir`.
+the repository and official Sura application packages under its own
+[asset license](default/LICENSE.md); the project Apache license applies to
+source code, not that recording. When `tts.personas_dir` is unset, Sura locates
+the bundled default persona automatically. Set `tts.personas_dir` in
+`sura.toml` or `SURA_PERSONAS_DIR` to use a custom persona directory instead.
 
 List locally available recordings with:
 

@@ -59,8 +59,10 @@ the oversized general-purpose project before making the first project commit.
   settings without hardcoding development paths into the application.
 - [x] Write an architecture note, a source inventory/removal record, and a list
   of open compatibility decisions.
-- [x] Confirm that the reduced project and packaging rules exclude user audio,
-  emotion fixtures, models, symlinks, environments, and generated binaries.
+- [x] Confirm that the reduced project and packaging rules exclude private user
+  audio, premade emotion fixtures, models, symlinks, environments, and generated
+  binaries. The explicitly licensed default neutral WAV is a documented asset
+  exception.
 
 **Deliverables:** a reduced source tree containing only the current Sura entry
 point, the minimum code needed to build the CPU/GGUF TTS workflow,
@@ -217,8 +219,10 @@ complete in Phase 0.
   clean environment can install and launch it.
 - [ ] Update architecture, installation, test, and asset documentation.
 
-**Acceptance:** a clean source checkout contains no user voice, model weights,
-local binaries, or emotion recordings; the focused CPU workflow remains usable.
+**Acceptance:** a clean source checkout contains only the explicitly licensed
+default neutral voice and no private user recordings, model weights, local
+binaries, or premade emotion recordings; the focused CPU workflow remains
+usable without a user-provided voice reference.
 
 ## Persona and emotion selection — scoped feature task
 
@@ -236,6 +240,14 @@ work does not reorder Phase 4; source reduction remains independently tracked.
   turn.
 - [x] Support `tts.default_emotion_id` and `SURA_DEFAULT_EMOTION_ID` for CLI and
   server defaults; explicit `--emotion-id` overrides them.
+- [x] Discover and use the bundled default neutral WAV automatically when no
+  custom persona directory, voice profile, or legacy reference is configured.
+  Include the default WAV with its license in Sura source archives and official
+  application packages; keep user-provided voice recordings optional.
+- [x] In interactive setup, offer the runtime-compatible Qwen3-TTS Base 0.6B
+  Q4_K_M Hugging Face pair when both model paths are missing; declining or a
+  failed download falls back to local path entry. Non-interactive startup never
+  downloads models without consent.
 - [x] Reject unknown personas before synthesis and report the effective
   emotion on `turn_started`; preserve cancellation and stop guarantees.
 - [x] Add mocked tests for persona discovery, neutral requirements, fallback,
@@ -251,7 +263,7 @@ default-persona neutral fallback when a persona lacks the requested emotion.
 This avoids cross-persona reference-code transfer, which has not been tested.
 
 **Verification:** `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`
-passes 29 tests. Real listening evidence is limited to four local Sura emotion
+passes 35 tests. Real listening evidence is limited to four local Sura emotion
 references and one target text.
 
 ## Phase 5 — GitHub-ready release layout
