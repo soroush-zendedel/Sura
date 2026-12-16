@@ -19,7 +19,11 @@ import time
 import uuid
 from pathlib import Path
 
-from .config import AppConfig, ConfigError, load_config, validate_config
+from .config import AppConfig, ConfigError, SUPPORTED_EMOTION_IDS, load_config, validate_config
+
+RECOMMENDED_QWEN_MODEL = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+RECOMMENDED_QWEN_QUANT = "Q4_K_M"
+RECOMMENDED_QWEN_REPO = "Serveurperso/Qwen3-TTS-GGUF"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codec", type=Path)
     parser.add_argument("--voice", type=Path)
     parser.add_argument("--voice-text")
+    parser.add_argument("--persona-id", help="configured persona ID (defaults to tts.default_persona_id)")
+    parser.add_argument("--emotion-id", help="emotion ID (defaults to tts.default_emotion_id); missing persona recording falls back to the default neutral voice")
     parser.add_argument("--language")
     parser.add_argument("--cpu-threads", type=int)
     parser.add_argument("--cpu-codec-threads", type=int)
@@ -117,9 +123,17 @@ def main(argv: list[str] | None = None) -> int:
         config_path = _config_destination(args)
         if not config_path.is_file() and sys.stdin.isatty() and not args.show_config:
             print(f"No Sura config found at {config_path}.")
-            print("Let's configure the required Qwen model and voice files.\n")
+            print("Let's configure the required Qwen model files. Sura includes a default voice.\n")
         config = _complete_runtime_config(config, save_to=config_path)
         validate_config(config, require_runtime_paths=True)
+        selected_emotion_id = (args.emotion_id if args.emotion_id is not None
+                               else config.default_emotion_id)
+        if args.text_or_file is None and not (args.stop or args.status):
+            server_persona_id = args.persona_id or config.default_persona_id
+            if server_persona_id not in (config.personas or {}):
+                parser.error(f"unknown persona: {server_persona_id}")
+            if selected_emotion_id not in SUPPORTED_EMOTION_IDS:
+                parser.error(f"unknown emotion: {selected_emotion_id}")
     except KeyboardInterrupt:
         print("Sura setup cancelled.", file=sys.stderr)
         return 130
@@ -141,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
                                 else config.save_audio or args.output is not None),
                     save_text=(args.save_text if args.save_text is not None else config.save_text),
                     batch=args.batch, preset_title=args._batch_title,
+                    persona_id=args.persona_id or config.default_persona_id,
+                    emotion_id=selected_emotion_id,
                 )
             finally:
                 if args._batch_child:
@@ -151,7 +167,9 @@ def main(argv: list[str] | None = None) -> int:
         from .service import run_server
 
         try:
-            run_server(config)
+            run_server(config,
+                       default_persona_id=args.persona_id or config.default_persona_id,
+                       default_emotion_id=selected_emotion_id)
         finally:
             if args._background_child:
                 _remove_own_pid_file()
@@ -244,7 +262,8 @@ def _append_cli_log(event: dict) -> None:
 def _logged_synthesize(config: AppConfig, text_or_file: str, output: Path | None,
                        parser: argparse.ArgumentParser, *, mode: str,
                        play_audio: bool, save_audio: bool, save_text: bool,
-                       batch: bool, preset_title: str | None = None) -> int:
+                       batch: bool, preset_title: str | None = None,
+                       persona_id: str | None = None, emotion_id: str = "neutral") -> int:
     run_id = uuid.uuid4().hex[:12]
     started = time.monotonic()
     common = {
@@ -264,7 +283,8 @@ def _logged_synthesize(config: AppConfig, text_or_file: str, output: Path | None
         result = _synthesize_once(config, text_or_file, output, parser,
                                   mode=mode, play_audio=play_audio,
                                   save_audio=save_audio, save_text=save_text, batch=batch,
-                                  preset_title=preset_title)
+                                  preset_title=preset_title,
+                                  persona_id=persona_id, emotion_id=emotion_id)
     except Exception as exc:
         _append_cli_log({**common, "event": "failed", "elapsed_seconds": round(time.monotonic() - started, 3),
                          "error_type": type(exc).__name__})
@@ -422,16 +442,30 @@ def _config_destination(args: argparse.Namespace) -> Path:
     return Path(configured).expanduser() if configured else Path.cwd() / "sura.toml"
 
 
+def _resolve_recommended_gguf_pair(*, local_files_only: bool) -> tuple[Path, Path]:
+    """Use the GGUF resolver shipped with Sura's native CPU runtime."""
+    from qwentts_cpp_cpu.models import resolve_gguf_paths
+
+    talker, codec = resolve_gguf_paths(
+        RECOMMENDED_QWEN_MODEL,
+        quant=RECOMMENDED_QWEN_QUANT,
+        repo_id=RECOMMENDED_QWEN_REPO,
+        local_files_only=local_files_only,
+    )
+    return Path(talker), Path(codec)
+
+
 def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) -> AppConfig:
-    required = (
+    required = [
         ("Qwen talker GGUF path (QWEN_TALKER_GGUF)", "talker_gguf", config.talker_gguf,
          "Main speech model file, usually named qwen-talker-*.gguf"),
         ("Qwen codec GGUF path (QWEN_CODEC_GGUF)", "codec_gguf", config.codec_gguf,
          "Speech tokenizer/codec file, usually named qwen-tokenizer-*.gguf"),
-        ("voice reference WAV path (VOICE_REFERENCE_WAV)",
+    ]
+    if not config.personas and not config.voice_profiles:
+        required.append(("voice reference WAV path (VOICE_REFERENCE_WAV)",
          "voice_reference_wav", config.voice_reference_wav,
-         "A short WAV recording of the voice Sura should imitate"),
-    )
+         "A short WAV recording of the voice Sura should imitate"))
     missing = []
     hints = {}
     examples = {
@@ -450,7 +484,41 @@ def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) 
             missing.append((label, name))
     if not missing:
         return config
-    if not sys.stdin.isatty():
+
+    values = {
+        "talker_gguf": config.talker_gguf,
+        "codec_gguf": config.codec_gguf,
+        "voice_reference_wav": config.voice_reference_wav,
+    }
+    missing_model_names = {name for _, name in missing
+                           if name in ("talker_gguf", "codec_gguf")}
+    if missing_model_names == {"talker_gguf", "codec_gguf"}:
+        model_pair = None
+        try:
+            model_pair = _resolve_recommended_gguf_pair(local_files_only=True)
+        except Exception:
+            # The normal first-run prompt below offers to fetch it if needed.
+            pass
+        if model_pair is not None:
+            print(f"Using cached {RECOMMENDED_QWEN_MODEL} ({RECOMMENDED_QWEN_QUANT}).")
+        elif sys.stdin.isatty():
+            print(f"Sura can download {RECOMMENDED_QWEN_MODEL} ({RECOMMENDED_QWEN_QUANT})")
+            print(f"from Hugging Face repository {RECOMMENDED_QWEN_REPO}.")
+            print("The files total about 884 MB and are stored in the Hugging Face cache.")
+            answer = input("Download the model now? [y/N] ").strip().lower()
+            if answer in {"y", "yes"}:
+                try:
+                    model_pair = _resolve_recommended_gguf_pair(local_files_only=False)
+                    print("Qwen model download completed.")
+                except Exception as exc:
+                    print(f"Model download failed ({exc}). Enter local GGUF paths instead.",
+                          file=sys.stderr)
+        if model_pair is not None:
+            values["talker_gguf"], values["codec_gguf"] = model_pair
+            missing = [(label, name) for label, name in missing
+                       if name not in ("talker_gguf", "codec_gguf")]
+
+    if missing and not sys.stdin.isatty():
         env_names = {
             "talker_gguf": "QWEN_TALKER_GGUF",
             "codec_gguf": "QWEN_CODEC_GGUF",
@@ -462,11 +530,6 @@ def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) 
             "variables, provide a TOML file, or run 'sura setup'"
         )
 
-    values = {
-        "talker_gguf": config.talker_gguf,
-        "codec_gguf": config.codec_gguf,
-        "voice_reference_wav": config.voice_reference_wav,
-    }
     for label, name in missing:
         print(f"{label}\n  {hints[name]}\n  Example: {examples[name]}")
         while True:
@@ -490,6 +553,11 @@ def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) 
         codec_gguf=values["codec_gguf"],
         voice_reference_wav=values["voice_reference_wav"],
         voice_reference_text=config.voice_reference_text,
+        voice_profiles=config.voice_profiles,
+        personas_dir=config.personas_dir,
+        personas=config.personas,
+        default_persona_id=config.default_persona_id,
+        default_emotion_id=config.default_emotion_id,
         language=config.language,
         cpu_threads=config.cpu_threads,
         cpu_codec_threads=config.cpu_codec_threads,
@@ -538,11 +606,20 @@ def _write_config(path: Path, config: AppConfig) -> None:
     for key, value in (
         ("talker_gguf", config.talker_gguf),
         ("codec_gguf", config.codec_gguf),
-        ("voice_reference_wav", config.voice_reference_wav),
     ):
         lines.append(f"{key} = {json.dumps(str(Path(value).resolve()))}")
+    if config.personas_dir is not None:
+        lines.extend((
+            f"personas_dir = {json.dumps(str(config.personas_dir.resolve()))}",
+        ))
+    elif config.voice_reference_wav is not None:
+        lines.extend((
+            f"voice_reference_wav = {json.dumps(str(Path(config.voice_reference_wav).resolve()))}",
+            f"voice_reference_text = {json.dumps(config.voice_reference_text)}",
+        ))
+    lines.append(f"default_persona_id = {json.dumps(config.default_persona_id)}")
+    lines.append(f"default_emotion_id = {json.dumps(config.default_emotion_id)}")
     lines.extend((
-        f"voice_reference_text = {json.dumps(config.voice_reference_text)}",
         f"language = {json.dumps(config.language)}",
         f"cpu_threads = {config.cpu_threads}",
         f"cpu_codec_threads = {config.cpu_codec_threads}",
@@ -583,7 +660,9 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
                      parser: argparse.ArgumentParser, *, mode: str,
                      play_audio: bool = True, save_audio: bool = True,
                      save_text: bool = True, batch: bool = False,
-                     preset_title: str | None = None) -> int:
+                     preset_title: str | None = None,
+                     persona_id: str | None = None, emotion_id: str = "neutral") -> int:
+    persona_id = persona_id or config.default_persona_id
     if mode == "say":
         source = Path(text_or_file).expanduser()
         if source.is_file():
@@ -602,6 +681,8 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
         parser.error("input text is empty")
     if mode == "ask" and not text_or_file.strip():
         parser.error("LLM prompt is empty")
+    if emotion_id not in SUPPORTED_EMOTION_IDS:
+        parser.error(f"unknown emotion: {emotion_id}")
     if output is not None and output.suffix.lower() != ".wav":
         parser.error("--output path must use the .wav extension")
 
@@ -645,11 +726,18 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
                 print("\nLLM response ready. Generating one complete audio segment...",
                       file=sys.stderr)
         with quiet_native_output():
+            profiles = {key: (value.reference_wav, value.reference_text)
+                        for key, value in (config.voice_profiles or {}).items()}
             speech = QwenSpeech(
                 config.talker_gguf,
                 config.codec_gguf,
                 config.voice_reference_wav,
                 reference_text=config.voice_reference_text,
+                voice_profiles=profiles,
+                personas={persona: {emotion: (profile.reference_wav, profile.reference_text)
+                                    for emotion, profile in emotions.items()}
+                          for persona, emotions in (config.personas or {}).items()},
+                default_persona_id=config.default_persona_id,
                 language=config.language,
                 cpu_threads=synthesis_config.cpu_threads,
                 cpu_codec_threads=synthesis_config.cpu_codec_threads,
@@ -680,8 +768,10 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
                 sample_count += len(pause)
                 if player is not None:
                     player.write(pause)
+            if persona_id not in speech.persona_ids:
+                parser.error(f"unknown persona: {persona_id}")
             with quiet_native_output():
-                for frame in speech.stream(sentence):
+                for frame in speech.stream(sentence, persona_id=persona_id, emotion_id=emotion_id):
                     if writer is not None:
                         writer.write(frame)
                     sample_count += len(frame)

@@ -7,24 +7,25 @@ from tools.emotion_voice_fixtures import list_fixtures
 
 
 class EmotionVoiceFixtureTests(unittest.TestCase):
-    def test_catalog_discovers_only_selected_dataset(self):
+    def test_catalog_discovers_emotions_under_selected_persona(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            emotion_root = root / "test-assets/voices/emotions"
+            emotion_root = root / "personas"
             (emotion_root / "sample_set").mkdir(parents=True)
-            (emotion_root / "sample_set/catalog-entry.wav").write_bytes(b"wav")
-            (emotion_root / "other_set").mkdir()
-            (emotion_root / "other_set/other.wav").write_bytes(b"wav")
+            (emotion_root / "sura").mkdir(parents=True)
+            (emotion_root / "sura/cheerful.wav").write_bytes(b"wav")
+            (emotion_root / "ravi").mkdir()
+            (emotion_root / "ravi/neutral.wav").write_bytes(b"wav")
             (emotion_root / "catalog.json").write_text(json.dumps({
-                "version": 1,
-                "datasets": [{"id": "sample_set", "directory": "sample_set"}],
+                "version": 2,
+                "emotion_ids": ["neutral", "cheerful"],
             }), encoding="utf-8")
 
-            found = list(list_fixtures(root, dataset="sample_set"))
+            found = list(list_fixtures(root, persona="sura"))
 
         self.assertEqual(len(found), 1)
-        self.assertEqual(found[0][0], "sample_set")
-        self.assertEqual(found[0][1].name, "catalog-entry.wav")
+        self.assertEqual(found[0][0], "sura")
+        self.assertEqual(found[0][1].name, "cheerful.wav")
 
 
 if __name__ == "__main__":

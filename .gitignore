@@ -7,11 +7,6 @@
 /models
 /reference-audio
 
-# Local-only emotion recordings; keep their catalog and instructions visible
-/test-assets/voices/emotions/*
-!/test-assets/voices/emotions/README.md
-!/test-assets/voices/emotions/catalog.json
-
 # Generated model/audio assets and local runtime output
 *.gguf
 /*.wav
@@ -31,3 +26,7 @@ __pycache__/
 /build/
 /dist/
 .coverage
+
+# Premade Sura emotion recordings are local fixtures, not application source.
+/personas/sura/*.wav
+/personas/sura/reference_texts.json

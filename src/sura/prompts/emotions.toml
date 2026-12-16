@@ -6,9 +6,49 @@
 description = "Clear, even, and composed; use when no stronger feeling fits."
 tts_instruction = "Speak naturally with balanced, unforced delivery."
 
+[emotions.amused]
+description = "Lightly entertained by something funny or charming."
+tts_instruction = "Sound amused without exaggerating laughter."
+
+[emotions.anger]
+description = "Openly angry or strongly displeased."
+tts_instruction = "Use firm emphasis while keeping speech clear."
+
+[emotions.anxious]
+description = "Uneasy and worried about what may happen."
+tts_instruction = "Convey concern without rushing or obscuring words."
+
+[emotions.calm]
+description = "Steady and composed, especially when easing tension."
+tts_instruction = "Keep a measured, relaxed delivery."
+
+[emotions.cheerful]
+description = "Bright and happy about something positive."
+tts_instruction = "Use upbeat energy while keeping speech clear."
+
+[emotions.compassionate]
+description = "Caring and empathetic toward another person's difficulty."
+tts_instruction = "Speak gently and supportively."
+
+[emotions.confident]
+description = "Assured and self-possessed."
+tts_instruction = "Use clear, decisive emphasis without boasting."
+
 [emotions.curious]
 description = "Interested and exploratory; explain ideas with a sense of discovery."
 tts_instruction = "Use a gently inquisitive tone with light emphasis on discoveries."
+
+[emotions.determined]
+description = "Resolved to continue or achieve a specific goal."
+tts_instruction = "Sound focused and persistent."
+
+[emotions.disgusted]
+description = "Experiencing strong aversion or revulsion."
+tts_instruction = "Convey dislike clearly without overacting."
+
+[emotions.embarassed]
+description = "Self-conscious or uncomfortable after an awkward moment."
+tts_instruction = "Use restrained hesitation or softness where natural."
 
 [emotions.warm]
 description = "Friendly and welcoming; make explanations feel approachable."
@@ -22,6 +62,30 @@ tts_instruction = "Speak calmly and steadily, with gentle reassurance."
 description = "Focused and respectful; use for important or sensitive subjects."
 tts_instruction = "Use a measured, respectful tone without dramatizing."
 
+[emotions.nervous]
+description = "Apprehensive or lacking confidence in a tense situation."
+tts_instruction = "Convey unease while keeping words understandable."
+
+[emotions.playfully]
+description = "Teasing and lighthearted."
+tts_instruction = "Use a playful lilt without obscuring the words."
+
+[emotions.relieved]
+description = "Relaxing after worry or danger has passed."
+tts_instruction = "Let tension ease into a lighter, calmer delivery."
+
+[emotions.romantic]
+description = "Affectionate and intimate in a romantic context."
+tts_instruction = "Use warmth and tenderness without overstatement."
+
+[emotions.sarcastic]
+description = "Dryly ironic, when appropriate to the speaker and context."
+tts_instruction = "Use subtle dry emphasis."
+
+[emotions.sadness]
+description = "Experiencing sorrow or loss."
+tts_instruction = "Use a subdued, gentle delivery without exaggeration."
+
 [emotions.excited]
 description = "Upbeat and energetic; use when the subject is genuinely positive."
 tts_instruction = "Use lively pacing and brighter emphasis while staying clear."
@@ -29,3 +93,23 @@ tts_instruction = "Use lively pacing and brighter emphasis while staying clear."
 [emotions.sad]
 description = "Gentle and empathetic; use when acknowledging loss or disappointment."
 tts_instruction = "Use a soft, compassionate delivery without exaggeration."
+
+[emotions.surprised]
+description = "Reacting to something unexpected."
+tts_instruction = "Use a brief lift in energy while keeping the reaction natural."
+
+[emotions.terrified]
+description = "Experiencing intense fear."
+tts_instruction = "Convey fear without sacrificing intelligibility."
+
+[emotions.tired]
+description = "Low on energy or fatigued."
+tts_instruction = "Use restrained energy and an unhurried pace."
+
+[emotions.urgent]
+description = "A situation needs immediate attention or action."
+tts_instruction = "Sound immediate and focused while articulating clearly."
+
+[emotions.whisper]
+description = "Speaking quietly, often to avoid being heard."
+tts_instruction = "Use a quiet delivery if the selected backend supports it."

@@ -1,10 +1,16 @@
 # Sura — Real-Time LLM Speech
 
+For every CLI option, TOML setting and environment variable, persona rule,
+WebSocket field/event, limit, and error code, see the
+[complete interface reference](docs/interface-reference.md).
+
 Sura receives text streams from external LLM clients and returns CPU Qwen TTS
 audio. Its optional command-line mode can also send a prompt to an explicitly
 configured llama.cpp or Ollama endpoint, then stream the response into Qwen
 TTS. Sura never searches for or discovers LLM servers. It uses Qwen GGUF model
-files and does not bundle model weights or voice recordings.
+files. Sura does not bundle model weights or premade emotion recordings. It
+includes the user-selected `personas/default/neutral.wav` under its separate
+asset license so a user reference WAV is optional.
 
 ## Install
 
@@ -41,7 +47,7 @@ environment variables, TOML, then built-in defaults.
 
 ```bash
 cp sura.example.toml sura.toml
-# Edit sura.toml and replace the example model and reference-audio paths.
+# Edit sura.toml and set the model and persona directory paths for your machine.
 # For optional LLM command mode, add an [llm] section from the example file.
 sura --show-config
 sura
@@ -67,21 +73,42 @@ tail -f .sura-runtime/sura.log
 sura --stop
 ```
 
+When starting the WebSocket server, `--persona-id` and `--emotion-id` set the
+defaults for client turns that omit those fields. A turn can still choose its
+own values in its `start` or `synthesize` message. Missing recordings use the
+configured default persona's neutral WAV.
+
+```bash
+sura --persona-id sura --emotion-id cheerful
+sura --background --persona-id sura --emotion-id cheerful
+```
+
 Environment variables can be set by the OS or shell before Sura is installed
 or launched. Supported names include `SURA_HOST`, `SURA_PORT`,
 `QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
 `VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, `QWEN_CPU_THREADS`,
 `QWEN_CPU_CODEC_THREADS`, `QWEN_CPU_STREAM_FRAMES`, `SURA_SEGMENT_MAX_CHARS`,
-`SURA_SAVE_AUDIO`, and `SURA_SAVE_TEXT`. Relative paths in TOML
-are resolved from that file's directory; environment and CLI
-paths are resolved from the working directory. If required model or voice
-paths are still missing in an interactive terminal, Sura explains which file
-is needed, shows a filename/path example, and asks for its location. If no
-config exists, this starts first-run setup; Sura saves the completed settings
-to `./sura.toml` (or to the path selected by `--config` or `SURA_CONFIG`).
-Later commands reuse those saved paths. In a non-interactive terminal, Sura
-prints the missing setting names and how to provide them instead of waiting
-for input.
+`SURA_DEFAULT_PERSONA_ID`, `SURA_DEFAULT_EMOTION_ID`, `SURA_PERSONAS_DIR`,
+`SURA_SAVE_AUDIO`, `SURA_SAVE_TEXT`, `SURA_BATCH_CPU_THREADS`,
+`SURA_BATCH_CPU_CODEC_THREADS`, `SURA_BATCH_CPU_STREAM_FRAMES`,
+`SURA_LLM_PROVIDER`, `SURA_LLM_URL`, `SURA_LLM_MODEL`, `SURA_LLM_API_KEY`,
+`SURA_LLM_INSTRUCTIONS`, and `SURA_CONFIG`. Relative paths in TOML are
+resolved from that file's directory; environment and CLI paths are resolved
+from the working directory. If model paths are still missing in an interactive
+terminal, Sura asks for local paths when download is declined or unavailable.
+The bundled `personas/default/neutral.wav` is found automatically, so a user
+does not need to supply a voice reference. Sura saves completed model settings
+to `./sura.toml` (or to the path selected by `--config` or `SURA_CONFIG`). In a
+non-interactive terminal, it prints missing setting names and how to provide
+them instead of waiting for input.
+
+When both GGUF paths are missing in an interactive first run, Sura first checks
+the Hugging Face cache. If the tested Qwen3-TTS 0.6B Base Q4_K_M pair is not
+cached, it asks before downloading the talker and codec (about 884 MB total)
+from the [runtime-compatible Hugging Face repository](https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF).
+If you decline or the download fails, Sura asks for the two local GGUF paths.
+Non-interactive runs never start a download; configure the paths through TOML
+or `QWEN_TALKER_GGUF` / `QWEN_CODEC_GGUF` instead.
 `segment_max_chars` (environment: `SURA_SEGMENT_MAX_CHARS`, CLI:
 `--segment-max-chars`) controls the approximate text size grouped into one
 native synthesis segment. The default is 180 characters. Larger values let
@@ -91,9 +118,11 @@ speaking rate, punctuation, and language affect it. Compare settings such as
 180, 360, and 540 on the same text and machine. WebSocket mode continues to
 synthesize completed sentences as they arrive, to preserve prompt audio
 delivery; it does not wait to combine several short sentences.
-Alternatively, `sura setup` collects the paths and saves them before the first
-run. The setup command does not bundle model files. `sura --show-config` prints effective
-settings without loading models and redacts the reference transcript.
+Alternatively, `sura setup` offers the same download choice or collects local
+paths, then saves them before the first run. Model weights remain outside the
+Sura application package; downloaded files live in the Hugging Face cache.
+`sura --show-config` prints effective settings without loading models and
+redacts the reference transcript.
 
 ## Command-line synthesis
 
@@ -154,8 +183,9 @@ untouched.
 sura say "Hello there."
 sura say story.txt
 sura say story.txt --output story.wav
+sura say "Hello there." --persona-id sura --emotion-id cheerful
 sura "Explain what Docker is"
-sura "Explain what Linux is" --batch
+sura "Explain what Linux is" --batch --persona-id sura --emotion-id calm
 sura --output docker-explanation.wav "Explain what Docker is"
 ```
 
@@ -226,13 +256,21 @@ LLM narration guidance and the emotion palette are kept as separate packaged
 resources: [`narrator.md`](src/sura/prompts/narrator.md) contains the spoken-
 language rules, and [`emotions.toml`](src/sura/prompts/emotions.toml) defines
 stable emotion IDs, descriptions, and future TTS instruction hints. Add a new
-emotion by adding a profile to that catalog. Accent and dialect are separate
-voice properties and should not be mixed into emotion profiles.
+emotion by adding its generic ID and wording to that catalog. Persona names
+and recordings are organized separately under `personas/<persona-id>/`; Sura
+discovers its bundled default automatically. Set `tts.personas_dir` or
+`SURA_PERSONAS_DIR` to use a custom persona directory. Folder names are persona
+IDs, and WAV names are emotion IDs. Set
+`tts.default_persona_id` (or `SURA_DEFAULT_PERSONA_ID`) to choose the default
+and global neutral fallback. Set `tts.default_emotion_id` or
+`SURA_DEFAULT_EMOTION_ID` to select the emotion used when CLI commands or
+WebSocket turns omit one; the default is `neutral`. `--emotion-id` overrides
+it for one CLI invocation. Accent and dialect are separate voice properties.
 
 For now, the catalog guides how the LLM phrases its answer. The current native
-Qwen adapter does not send an emotion instruction to the audio model, so the
-catalog does not guarantee audible emotion changes. Sura's current speech call
-passes text, language, and reference voice data only
+Qwen adapter does not send catalog emotion instructions to the model. Audible
+delivery comes from the configured persona reference recording, not catalog
+labels. Sura's speech call passes text, language, and reference voice data only
 ([`speech.py`](src/sura/speech.py)). Qwen3-TTS instruction support depends on
 model type: the official guide lists it for CustomVoice and VoiceDesign, while
 the Base voice-cloning model does not list instruction control
@@ -243,12 +281,16 @@ if they are meant to preserve the speaker's accent and identity.
 
 ## Text and audio protocol
 
+This section is a quick example; the full request, event, field, limit, and
+error-code reference is in
+[docs/interface-reference.md](docs/interface-reference.md#websocket-protocol-sura-v1).
+
 Connect to `ws://127.0.0.1:3333/v1/stream`. Sura sends a `ready` JSON message
 when connected; it does not synthesize while waiting. An LLM client can start
 a streaming turn, send text chunks as they arrive, then end the turn:
 
 ```json
-{"type":"start","turn_id":"turn-1"}
+{"type":"start","turn_id":"turn-1","persona_id":"sura","emotion_id":"cheerful"}
 {"type":"text","turn_id":"turn-1","text":"Hello there."}
 {"type":"end","turn_id":"turn-1"}
 ```
@@ -277,7 +319,14 @@ leave partial WAV files.
 
 Sura returns `turn_started`, binary PCM audio frames, `audio_saved`, and then
 `turn_ended`. It accepts another request on the same connection after that
-turn ends. One-shot text is limited to 64 KiB.
+turn ends. One-shot text is limited to 64 KiB. Both `start` and `synthesize` accept an
+optional `persona_id` and `emotion_id`. Persona IDs come from configured
+persona folders; omitted values use `tts.default_persona_id` (default `default`)
+and `tts.default_emotion_id` (default `neutral`).
+Each persona folder must have `neutral.wav`. A missing emotion recording uses
+the default persona's neutral WAV; `turn_started` reports the effective
+persona and emotion.
+Unknown personas or emotion IDs return a protocol error before synthesis.
 
 ```bash
 python - <<'PY'
@@ -309,7 +358,7 @@ PY
 ```text
 src/sura/                   application code
 tests/                      Python tests only
-test-assets/voices/emotions local-only WAV fixtures and catalog
+personas/                   configured persona audio and generic emotion catalog
 tools/                      fixture listing and release checks
 docs/                       architecture, plan, inventory, and release notes
 ```
@@ -317,11 +366,15 @@ docs/                       architecture, plan, inventory, and release notes
 The Python package lives under `src/sura/`, distinct from the
 repository root. Install the project, then use the `sura` command.
 
-## Local emotion samples
+## Personas and emotion samples
 
-Premade emotion WAVs live separately from Python tests under
-`test-assets/voices/emotions/`. They are local development fixtures, excluded
-from source distributions, and separate from your own `reference-audio`. Run
+Persona WAVs live under `personas/<persona-id>/`; `personas/catalog.json`
+contains generic emotion IDs only. The explicitly selected
+`personas/default/neutral.wav` is included in the repository and official Sura
+application packages as the default fallback voice under its own
+[non-commercial license](personas/default/LICENSE.md).
+Premade Sura emotion recordings remain local fixtures and are
+excluded from source control pending separate release review. Run
 `python tools/emotion_voice_fixtures.py` to list available samples. Qwen Base
 reflects emotion from the reference recording; these samples do not imply
 instruction-based emotion control. A future GitHub release may offer the

@@ -12,6 +12,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any
 
+from .config import SUPPORTED_EMOTION_IDS
 from .speech import SAMPLE_RATE, QwenSpeech, WavWriter, pcm16_bytes, sentence_fragments
 
 
@@ -34,6 +35,8 @@ class _Turn:
     lock_acquired: bool = True
     one_shot: bool = False
     save_wav: bool = False
+    persona_id: str = "default"
+    emotion_id: str = "neutral"
     pending_bytes: int = 0
     text_lock: threading.Lock = dataclass_field(default_factory=threading.Lock)
 
@@ -49,9 +52,12 @@ class _Outbound:
 class SpeechWebSocketServer:
     """One active CPU synthesis turn at a time, shared across connections."""
 
-    def __init__(self, speech: QwenSpeech, segment_max_chars: int = 180):
+    def __init__(self, speech: QwenSpeech, segment_max_chars: int = 180,
+                 default_persona_id: str = "default", default_emotion_id: str = "neutral"):
         self._speech = speech
         self._segment_max_chars = segment_max_chars
+        self._default_persona_id = default_persona_id
+        self._default_emotion_id = default_emotion_id
         self._engine_lock = threading.Lock()
 
     async def handler(self, websocket: Any) -> None:
@@ -92,12 +98,26 @@ class SpeechWebSocketServer:
                     turn_id = message.get("turn_id")
                     one_shot_text = message.get("text") if kind == "synthesize" else None
                     save_wav = message.get("save_wav", kind == "synthesize")
+                    persona_id = message.get("persona_id", self._default_persona_id)
+                    emotion_id = message.get("emotion_id", self._default_emotion_id)
                     if not isinstance(turn_id, str) or not turn_id.strip() or len(turn_id) > 128:
                         await self._event(outgoing, None, {"type": "error", "code": "invalid_turn_id",
                                                            "message": "turn requests require a turn_id up to 128 characters"})
                     elif not isinstance(save_wav, bool):
                         await self._event(outgoing, None, {"type": "error", "code": "invalid_save_option",
                                                            "message": "save_wav must be true or false"})
+                    elif not isinstance(persona_id, str) or not persona_id.strip():
+                        await self._event(outgoing, None, {"type": "error", "code": "invalid_persona_id",
+                                                           "message": "persona_id must be a nonempty string"})
+                    elif persona_id not in getattr(self._speech, "persona_ids", {self._default_persona_id}):
+                        await self._event(outgoing, None, {"type": "error", "code": "unknown_persona",
+                                                           "message": f"unknown persona: {persona_id}"})
+                    elif not isinstance(emotion_id, str) or not emotion_id.strip():
+                        await self._event(outgoing, None, {"type": "error", "code": "invalid_emotion_id",
+                                                           "message": "emotion_id must be a nonempty string"})
+                    elif emotion_id not in SUPPORTED_EMOTION_IDS:
+                        await self._event(outgoing, None, {"type": "error", "code": "unknown_emotion",
+                                                           "message": f"unknown emotion: {emotion_id}"})
                     elif kind == "synthesize" and (not isinstance(one_shot_text, str) or not one_shot_text.strip()):
                         await self._event(outgoing, None, {"type": "error", "code": "invalid_text",
                                                            "message": "synthesize requires a non-empty text field"})
@@ -117,16 +137,26 @@ class SpeechWebSocketServer:
                         used_turn_ids.add(turn_id)
                         state = _Turn(turn_id, queue.Queue(MAX_TEXT_QUEUE), threading.Event(),
                                       threading.Event(), one_shot=kind == "synthesize",
-                                      save_wav=save_wav)
+                                      save_wav=save_wav, persona_id=persona_id, emotion_id=emotion_id)
                         if kind == "synthesize":
                             state.text.put_nowait(one_shot_text)
                             state.pending_bytes = len(one_shot_text.encode("utf-8"))
                             state.input_done.set()
                         current = state
+                        resolve_selection = getattr(
+                            self._speech, "resolve_selection",
+                            lambda p, e: (p, getattr(self._speech, "resolve_emotion", lambda _p, x: x)(p, e)))
+                        effective_persona_id, resolved_emotion = resolve_selection(persona_id, emotion_id)
                         await self._event(outgoing, turn_id, {
                             "type": "turn_started", "turn_id": turn_id,
                             "mode": "one-shot" if kind == "synthesize" else "stream",
                             "save_wav": save_wav,
+                            "persona_id": persona_id,
+                            "emotion_id": emotion_id,
+                            "effective_persona_id": effective_persona_id,
+                            "effective_emotion_id": resolved_emotion,
+                            "emotion_fallback": (effective_persona_id != persona_id
+                                                 or resolved_emotion != emotion_id),
                         })
                         state.done = loop.create_future()
                         state.thread = threading.Thread(
@@ -227,7 +257,8 @@ class SpeechWebSocketServer:
             for sentence in sentence_fragments(chunks, max_chars=self._segment_max_chars):
                 if turn.cancellation.is_set():
                     return
-                frames = self._speech.stream(sentence, turn.cancellation)
+                frames = self._speech.stream(sentence, turn.cancellation,
+                                              persona_id=turn.persona_id, emotion_id=turn.emotion_id)
                 try:
                     for frame in frames:
                         if turn.cancellation.is_set():
@@ -386,11 +417,14 @@ class SpeechWebSocketServer:
 
 
 async def serve(host: str, port: int, speech: QwenSpeech, server_factory=None,
-                *, segment_max_chars: int = 180) -> None:
+                *, segment_max_chars: int = 180, default_persona_id: str = "default",
+                default_emotion_id: str = "neutral") -> None:
     if server_factory is None:
         from websockets.asyncio.server import serve as server_factory
 
-    service = SpeechWebSocketServer(speech, segment_max_chars=segment_max_chars)
+    service = SpeechWebSocketServer(speech, segment_max_chars=segment_max_chars,
+                                    default_persona_id=default_persona_id,
+                                    default_emotion_id=default_emotion_id)
     async with server_factory(
         service.handler,
         host,
@@ -404,7 +438,8 @@ async def serve(host: str, port: int, speech: QwenSpeech, server_factory=None,
         await server.serve_forever()
 
 
-def run_server(config) -> None:
+def run_server(config, *, default_persona_id: str | None = None,
+               default_emotion_id: str | None = None) -> None:
     try:
         from websockets.asyncio.server import serve as websocket_serve
     except ImportError as exc:
@@ -417,6 +452,12 @@ def run_server(config) -> None:
         config.codec_gguf,
         config.voice_reference_wav,
         reference_text=config.voice_reference_text,
+        voice_profiles={key: (value.reference_wav, value.reference_text)
+                        for key, value in (config.voice_profiles or {}).items()},
+        personas={persona: {emotion: (profile.reference_wav, profile.reference_text)
+                            for emotion, profile in emotions.items()}
+                  for persona, emotions in (config.personas or {}).items()},
+        default_persona_id=config.default_persona_id,
         language=config.language,
         cpu_threads=config.cpu_threads,
         cpu_codec_threads=config.cpu_codec_threads,
@@ -424,6 +465,9 @@ def run_server(config) -> None:
     )
     try:
         asyncio.run(serve(config.host, config.port, speech, websocket_serve,
-                          segment_max_chars=config.segment_max_chars))
+                          segment_max_chars=config.segment_max_chars,
+                          default_persona_id=default_persona_id or config.default_persona_id,
+                          default_emotion_id=(default_emotion_id if default_emotion_id is not None
+                                              else config.default_emotion_id)))
     finally:
         speech.close()

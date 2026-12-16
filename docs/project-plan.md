@@ -11,11 +11,11 @@ symlinks or hardcoded machine paths.
 
 The source repository should contain only the code, configuration, docs, and
 small focused tests needed to build and use this application. Keep the user's
-voice recordings private. Premade emotion recordings may remain available as
-local development fixtures during the transition, but must be excluded from
-public source; they can be distributed as a separate optional GitHub release
-asset. The emotion fixtures under `test-assets/voices/emotions/` are not the
-user's voice; `tests/` is reserved for test code.
+voice recordings private unless the user explicitly selects an asset for
+inclusion. The user has selected `personas/default/neutral.wav` as a repository
+asset. Premade Sura emotion recordings remain local fixtures
+and must be excluded from public source; they may be distributed separately
+only after release review. `tests/` is reserved for test code.
 
 ## Working rules
 
@@ -35,6 +35,10 @@ user's voice; `tests/` is reserved for test code.
 - Keep the implementation transport- and engine-facing boundaries explicit
   and small. Document interfaces in plain terms so a future Go port can
   reproduce them without inheriting Python framework choices.
+- Keep [`interface-reference.md`](interface-reference.md), `README.md`, and
+  `sura.example.toml` synchronized with source. The reference covers every
+  supported CLI option, configuration/environment parameter, and WebSocket
+  request/event, including examples and known runtime limits.
 
 ## Phase 0 — inventory and initial source reduction (complete)
 
@@ -59,8 +63,10 @@ the oversized general-purpose project before making the first project commit.
   settings without hardcoding development paths into the application.
 - [x] Write an architecture note, a source inventory/removal record, and a list
   of open compatibility decisions.
-- [x] Confirm that the reduced project and packaging rules exclude user audio,
-  emotion fixtures, models, symlinks, environments, and generated binaries.
+- [x] Confirm that the reduced project and packaging rules exclude private user
+  audio, premade emotion fixtures, models, symlinks, environments, and generated
+  binaries. The explicitly licensed default neutral WAV is a documented asset
+  exception.
 
 **Deliverables:** a reduced source tree containing only the current Sura entry
 point, the minimum code needed to build the CPU/GGUF TTS workflow,
@@ -217,8 +223,52 @@ complete in Phase 0.
   clean environment can install and launch it.
 - [ ] Update architecture, installation, test, and asset documentation.
 
-**Acceptance:** a clean source checkout contains no user voice, model weights,
-local binaries, or emotion recordings; the focused CPU workflow remains usable.
+**Acceptance:** a clean source checkout contains only the explicitly licensed
+default neutral voice and no private user recordings, model weights, local
+binaries, or premade emotion recordings; the focused CPU workflow remains
+usable without a user-provided voice reference.
+
+## Persona and emotion selection — scoped feature task
+
+**Placement:** scoped after the Phase 3 runtime/API experiment. This feature
+work does not reorder Phase 4; source reduction remains independently tracked.
+
+- [x] Discover configured persona folders and their emotion WAVs; require a
+  `neutral.wav` for every persona and use optional `reference_texts.json`.
+- [x] Extract configured references once from one CPU Qwen model. Use an
+  independent reference when that persona has the requested emotion; otherwise
+  fall back to `default/neutral.wav` for natural delivery.
+- [x] Use `persona_id` and `emotion_id` on WebSocket `start`/`synthesize`, and
+  `--persona-id`/`--emotion-id` in one-shot CLI commands and as WebSocket server
+  defaults. Client fields override server defaults. Capture both IDs for the
+  turn.
+- [x] Support `tts.default_emotion_id` and `SURA_DEFAULT_EMOTION_ID` for CLI and
+  server defaults; explicit `--emotion-id` overrides them.
+- [x] Discover and use the bundled default neutral WAV automatically when no
+  custom persona directory, voice profile, or legacy reference is configured.
+  Include the default WAV with its license in Sura source archives and official
+  application packages; keep user-provided voice recordings optional.
+- [x] In interactive setup, offer the runtime-compatible Qwen3-TTS Base 0.6B
+  Q4_K_M Hugging Face pair when both model paths are missing; declining or a
+  failed download falls back to local path entry. Non-interactive startup never
+  downloads models without consent.
+- [x] Reject unknown personas before synthesis and report the effective
+  emotion on `turn_started`; preserve cancellation and stop guarantees.
+- [x] Add mocked tests for persona discovery, neutral requirements, fallback,
+  turn persistence, CLI selection, and one model initialization. Keep WAVs out
+  of `tests/`. The explicitly authorized default WAV is in the repo; premade
+  Sura emotion WAVs remain ignored.
+- [x] Document the persona directory, protocol, migration path, and test result.
+
+The local CPU experiment covers four Sura emotion references. The user found
+both tested conditioning strategies close and preferred independent profiles.
+The implementation uses independent conditioning when available and natural
+default-persona neutral fallback when a persona lacks the requested emotion.
+This avoids cross-persona reference-code transfer, which has not been tested.
+
+**Verification:** `PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v`
+passes 35 tests. Real listening evidence is limited to four local Sura emotion
+references and one target text.
 
 ## Phase 5 — GitHub-ready release layout
 

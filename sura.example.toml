@@ -1,7 +1,8 @@
 # Example Sura configuration.
-# Copy this file to sura.toml, then replace the example model and voice paths.
+# Copy this file to sura.toml, then replace the example model paths.
 # Relative paths are resolved from the directory containing this TOML file.
-# The model weights and voice recording stay local; Sura does not bundle them.
+# Model weights stay local. Sura includes its licensed default reference voice;
+# you can set a custom persona directory or voice reference below.
 
 [server]
 # Address for the local WebSocket service.
@@ -14,10 +15,20 @@ port = 3333
 talker_gguf = "/path/to/qwen-talker.gguf"
 # Required: path to the Qwen codec model in GGUF format.
 codec_gguf = "/path/to/qwen-codec.gguf"
-# Required: WAV recording used as the voice reference.
-voice_reference_wav = "/path/to/your-reference-voice.wav"
-# Optional: exact words spoken in the reference recording.
-voice_reference_text = ""
+# Optional override: directory containing one subdirectory per persona.
+# Each persona needs neutral.wav. Missing known emotions fall back to the
+# configured default persona's neutral recording.
+# When omitted, Sura locates its bundled default persona automatically.
+# personas_dir = "/path/to/your/personas"
+# Used when persona_id is omitted and as the global natural fallback.
+default_persona_id = "default"
+# Used when emotion_id is omitted by CLI commands or WebSocket clients.
+# Override with SURA_DEFAULT_EMOTION_ID.
+default_emotion_id = "neutral"
+# Optional legacy single-reference override; if set, it replaces the bundled
+# default persona voice.
+# voice_reference_wav = "/path/to/your-reference-voice.wav"
+# voice_reference_text = ""
 # Language used for synthesis, for example "english".
 language = "english"
 # CPU execution settings that keep streamed audio chunks flowing smoothly.

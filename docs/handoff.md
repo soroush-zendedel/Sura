@@ -1,81 +1,55 @@
 # Sura project handoff
 
-Updated: 2026-12-15
+Updated: 2026-12-16
 
-Use this note to resume work in Codex. Read [`../AGENTS.md`](../AGENTS.md) for
-the project and release rules, then read [`project-plan.md`](project-plan.md)
-for the phase checklist. The detailed Phase 3 runtime notes are in
-[`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md).
+Start with [`../AGENTS.md`](../AGENTS.md) for product, documentation, and
+release rules. The authoritative phase checklist is
+[`project-plan.md`](project-plan.md); supported user interfaces are listed in
+[`interface-reference.md`](interface-reference.md). Runtime evidence is in
+[`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md), and persona decisions
+are in [`emotion-profile-handoff.md`](emotion-profile-handoff.md).
 
-## Project goal
+## Project goal and interface
 
-Sura is a small CPU-only Python middleware that turns text from an explicitly
-configured LLM into Qwen TTS audio. It does not generate/manage LLM responses
-except for its optional prompt CLI mode, and it does not discover providers.
-It should accept streaming text, produce audio incrementally, support stopping
-an active turn, and offer simple one-shot speech that saves a WAV. Keep model
-weights, private voice recordings, local builds, virtual environments, and
-logs out of the source tree. The user makes commits; do not stage or commit.
+Sura is a small CPU-only Python service that accepts text from external clients
+and returns Qwen TTS audio. It also offers direct `sura say` synthesis and
+optional prompt mode for explicitly configured llama.cpp or Ollama endpoints.
+It does not discover LLM servers. The server protocol is `sura.v1` at
+`/v1/stream`; turns have explicit IDs and can be stopped. See the interface
+reference for every supported CLI flag, setting, protocol field, event, and
+error code.
 
-## Current state
+## Current documented behavior
 
-Phase 3 is in progress. Completed work includes CPU GGUF synthesis, live
-llama.cpp prompt-to-Qwen CLI flow (confirmed by the user's terminal log),
-sentence-by-sentence playback and WAV saving, cleaner terminal output, and
-per-turn cancellation coverage through a mocked WebSocket transport. The user
-confirmed that streamed chunks now play smoothly with the CPU settings below.
+- GGUF model paths are required; interactive first run can offer consent-based
+  download of the tested Qwen pair or collect local paths. Non-interactive
+  runs do not download.
+- `personas/default/neutral.wav` is included with its own license and is
+  discovered automatically. A personal reference WAV is optional. Other
+  persona directories require `neutral.wav`; missing emotion recordings use
+  the default persona's neutral recording.
+- CLI/environment/TOML precedence is command line, environment, TOML, then
+  built-in defaults.
+- The current tested Base runtime does not accept catalog instruction hints
+  for synthesis. Emotion names select voice reference recordings and guide LLM
+  phrasing; do not describe them as direct instruction controls.
+- User-reported live audio and WebSocket checks are recorded in the Phase 3
+  smoke note. Keep that evidence distinct from checks run in a restricted
+  environment.
 
-The user's local ignored `sura.toml` contains relative paths to the model and
-reference-audio symlinks. The interactive first-run prompt now saves missing
-paths there automatically. Do not replace those local paths with machine paths
-in tracked files.
+## Work status
 
-## Recent streaming fix
-
-The installed `realtimetts-qwen-native-cpu==0.4.2` binding supports the
-settings below. They are defaults, are written into the example config, and
-can be overridden in TOML, environment variables, or CLI flags:
-
-```toml
-cpu_threads = 6
-cpu_codec_threads = 6
-cpu_stream_frames = 4
-```
-
-Environment names are `QWEN_CPU_THREADS`, `QWEN_CPU_CODEC_THREADS`, and
-`QWEN_CPU_STREAM_FRAMES`. The user reports that 6/6/4 removes gaps between
-played chunks while the saved WAV remains clean.
-
-Prompt and `say` modes now send generated frames to `ffplay` when available,
-save the same audio as a WAV, insert short sentence pauses, suppress native
-Qwen diagnostics, and print a final path/duration report. Pass `--no-play` for
-file-only output. The agent runner has no `/dev/snd`, so it could not hear or
-independently verify the user's output device.
-
-## Remaining Phase 3 work
-
-- Verify a real Sura WebSocket client can connect, stream text, receive ordered
-  PCM, and stop a turn.
-- Revisit CPU throughput/RAM measurements with controlled comparisons; older
-  measurements predate the 6/6/4 settings and showed generation slower than
-  real time.
-- Keep the tested Base model's emotion limitation clear: its native runtime
-  reports no emotion instruction channel. The emotion catalog currently guides
-  LLM wording, not audible emotion control.
-
-This runner cannot bind loopback sockets, lacks the `websockets` package, and
-cannot resolve the package index. The local llama.cpp server and models exist,
-and the user already ran the live LLM CLI outside this runner. Run the real
-WebSocket smoke in the user's normal environment when continuing.
+Read `docs/project-plan.md` before selecting work. It currently tracks Phase 3
+runtime tuning and release-layout work separately from the completed persona
+selection feature. The user owns commits: preserve workspace changes and do
+not stage or commit.
 
 ## Helpful commands
 
 ```bash
+sura --help
 sura --show-config
-sura "Explain the Linux kernel"
-sura --no-play "Explain the Linux kernel"
-PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v
+sura setup
+sura say "Hello there." --no-play
+sura --status
 ```
-
-The current working tree has uncommitted phase work. Preserve it and let the
-user decide when to stage or commit.

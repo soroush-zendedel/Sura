@@ -14,3 +14,7 @@ prune llama.cpp
 prune venv
 prune test-assets/voices/emotions
 global-exclude *.gguf *.wav *.spk *.rvq *.py[cod]
+include personas/README.md
+include personas/catalog.json
+include personas/default/LICENSE.md
+include personas/default/neutral.wav
