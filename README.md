@@ -40,13 +40,16 @@ create a GitHub Release. Any future PyPI publication must follow
 ## Configure and run
 
 Run `sura` to start the WebSocket server. Sura listens on loopback at port
-3333 by default. It reads OS environment variables at startup and automatically
-loads `./sura.toml` when that file exists. Pass `--config path.toml` to select
-a different file. Settings take precedence in this order: command-line options,
-environment variables, TOML, then built-in defaults.
+3333 by default. At startup it optionally reads `./.env`, OS environment
+variables, and `./sura.toml` when present. Copy `example.env` to `.env` to
+customize environment settings. Process environment values override `.env`;
+settings take precedence in this order: command-line options, process
+environment, `.env`, TOML, then built-in defaults. Pass `--config path.toml`
+to select another TOML file.
 
 ```bash
 cp sura.example.toml sura.toml
+cp example.env .env
 # Edit sura.toml and set the model and persona directory paths for your machine.
 # For optional LLM command mode, add an [llm] section from the example file.
 sura --show-config

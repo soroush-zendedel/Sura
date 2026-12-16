@@ -144,11 +144,13 @@ optional.
 
 ## Configuration
 
-Precedence is command line, OS environment, TOML, then built-in defaults.
-Sura loads `./sura.toml` when it exists. `--config` selects a file, and
-`SURA_CONFIG` selects one when no `--config` is given. TOML relative paths are
-resolved relative to the TOML file; environment and command-line paths are
-relative to the working directory.
+Precedence is command line, process environment, `./.env`, TOML, then built-in
+defaults. Sura loads `./.env` when present; copy `example.env` to `.env` to
+customize it. Values in the actual process environment override matching `.env`
+entries. Sura loads `./sura.toml` when it exists. `--config` selects a file,
+and `SURA_CONFIG` selects one when no `--config` is given. TOML relative paths
+are resolved relative to the TOML file; environment and command-line paths are
+relative to the working directory. Configuration is read at startup.
 
 ```toml
 [server]
