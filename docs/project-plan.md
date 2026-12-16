@@ -162,6 +162,10 @@ phase. Keep automatic LLM discovery out of scope.
   [`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md).
 - [x] Verify mocked llama.cpp and Ollama streams and the CLI-to-Qwen sentence
   boundary without probing endpoint ports.
+- [x] Add newline-delimited paragraph synthesis as the default CLI and server
+  segmentation mode. Each paragraph uses its own native synthesis call while
+  preserving one combined CLI WAV or WebSocket turn; document the TOML and
+  environment overrides and test long-paragraph safety splitting.
 - [x] Verify an explicitly configured live llama.cpp endpoint through the CLI.
   The user's terminal log confirms streamed LLM text reached Qwen and produced
   multiple sentence audio segments; the last turn was stopped with Ctrl+C.
@@ -201,6 +205,9 @@ run, and the user's live WebSocket smoke confirmed streaming, stop, and
 same-connection turn reuse. This runner cannot open loopback connections.
 This runner has no usable speaker device, so the new CLI playback path could
 not be heard here; the same path successfully generated and saved a valid WAV.
+Paragraph segmentation is covered by the focused offline tests; real CPU audio
+latency and continuity across paragraph calls still depend on the configured
+native Qwen runtime and should be checked in a local listening smoke.
 See [`phase-3-runtime-smoke.md`](phase-3-runtime-smoke.md) for measurements,
 logs, and commands. Phase 3 remains open for physical audio output validation
 and performance tuning.
@@ -238,6 +245,9 @@ work does not reorder Phase 4; source reduction remains independently tracked.
 - [x] Extract configured references once from one CPU Qwen model. Use an
   independent reference when that persona has the requested emotion; otherwise
   fall back to `default/neutral.wav` for natural delivery.
+- [x] Persist extracted speaker/codec conditioning in a private local cache;
+  reuse it across launches and invalidate it when the reference WAV content,
+  model file metadata, codebook count, or native runtime version changes.
 - [x] Use `persona_id` and `emotion_id` on WebSocket `start`/`synthesize`, and
   `--persona-id`/`--emotion-id` in one-shot CLI commands and as WebSocket server
   defaults. Client fields override server defaults. Capture both IDs for the

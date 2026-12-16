@@ -5,11 +5,25 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sura.app import _complete_runtime_config, main
+from sura.app import _cache_persona_profiles, _complete_runtime_config, main
 from sura.config import AppConfig, ConfigError, VoiceProfile, _bundled_personas_dir, load_config
 
 
 class ConfigTests(unittest.TestCase):
+    def test_paragraph_mode_defaults_on_and_can_be_set_by_environment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_file = Path(temp_dir) / "empty.toml"
+            config_file.write_text("", encoding="utf-8")
+            defaults = load_config(config_path=config_file, environ={})
+            overridden = load_config(config_path=config_file, environ={
+                "SURA_PARAGRAPH_BASED": "off",
+                "SURA_PARAGRAPH_MAX_CHARS": "800",
+            })
+        self.assertTrue(defaults.paragraph_based)
+        self.assertEqual(defaults.paragraph_max_chars, 1200)
+        self.assertFalse(overridden.paragraph_based)
+        self.assertEqual(overridden.paragraph_max_chars, 800)
+
     def test_defaults_use_bundled_voice_without_prompting_for_user_audio(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_file = Path(temp_dir) / "empty.toml"
@@ -151,6 +165,68 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('"port": 3333', output.getvalue())
         self.assertIn('"voice_reference_text": "<configured>"', output.getvalue())
         self.assertNotIn("private transcript", output.getvalue())
+
+    def test_clean_cache_runs_without_loading_runtime_config(self):
+        with patch("sura.speech.clean_voice_cache",
+                   return_value=(Path("/tmp/sura-cache"), 2, 128)) as clean_cache, \
+                patch("sura.app._load") as load_config, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--clean-cache"]), 0)
+
+        clean_cache.assert_called_once_with()
+        load_config.assert_not_called()
+        self.assertIn("2 cached voice files", output.getvalue())
+
+    def test_list_cache_runs_without_loading_runtime_config(self):
+        rows = [{"persona_id": "sura", "emotion_id": "cheerful",
+                 "reference_wav": "/voices/sura/cheerful.wav", "cache_key": "abc123"}]
+        with patch("sura.speech.list_voice_cache",
+                   return_value=(Path("/tmp/sura-cache"), rows)) as list_cache, \
+                patch("sura.app._load") as load_config, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--list-cache"]), 0)
+
+        list_cache.assert_called_once_with()
+        load_config.assert_not_called()
+        self.assertIn("sura", output.getvalue())
+        self.assertIn("cheerful", output.getvalue())
+
+    def test_cache_command_completes_configuration_then_prepares_profiles(self):
+        config = AppConfig(personas={
+            "default": {"neutral": VoiceProfile(Path("neutral.wav"))},
+        })
+        with patch("sura.app._load", return_value=config), \
+                patch("sura.app._complete_runtime_config", return_value=config), \
+                patch("sura.app.validate_config"), \
+                patch("sura.app._cache_persona_profiles", return_value=0) as cache_profiles:
+            self.assertEqual(main(["--cache"]), 0)
+        cache_profiles.assert_called_once_with(config)
+
+    def test_cache_prepares_declared_personas_even_with_legacy_reference_override(self):
+        config = AppConfig(
+            talker_gguf=Path("talker.gguf"),
+            codec_gguf=Path("codec.gguf"),
+            voice_reference_wav=Path("legacy-reference.wav"),
+            personas={
+                "default": {"neutral": VoiceProfile(Path("personas/default/neutral.wav"))},
+                "sura": {
+                    "neutral": VoiceProfile(Path("personas/sura/neutral.wav")),
+                    "cheerful": VoiceProfile(Path("personas/sura/cheerful.wav")),
+                },
+            },
+        )
+        speech = type("Speech", (), {"cache_stats": {"loaded": 0, "created": 3,
+                                                        "uncached": 0},
+                                      "close": lambda _self: None})()
+        with patch("sura.speech.QwenSpeech", return_value=speech) as constructor, \
+                patch("sura.speech.quiet_native_output", side_effect=lambda: contextlib.nullcontext()), \
+                patch("sura.speech.voice_cache_dir", return_value=Path("/tmp/sura-cache")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(_cache_persona_profiles(config), 0)
+
+        self.assertIsNone(constructor.call_args.args[2])
+        self.assertEqual(constructor.call_args.kwargs["personas"]["sura"].keys(),
+                         {"neutral", "cheerful"})
 
     def test_server_cli_persona_and_emotion_set_websocket_defaults(self):
         config = AppConfig(

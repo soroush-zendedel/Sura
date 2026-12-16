@@ -16,7 +16,7 @@ Neither mode discovers LLM servers.
 External LLM
     │ text chunks and turn controls
     ▼
-Sura WebSocket service ──► sentence queue ──► CPU Qwen GGUF runtime
+Sura WebSocket service ──► paragraph queue ──► CPU Qwen GGUF runtime
     ▲                                                   │
     └──────── binary PCM audio frames ──────────────────┘
 ```
@@ -80,9 +80,11 @@ batch synthesis commands.
 
 ## CPU inference boundary
 
-`src/sura/speech.py` loads the configured reference WAV, prepares a
-speaker reference, converts generated float frames to PCM16, and exposes
-cancellable Qwen frame iteration. `src/sura/service.py` handles
+`src/sura/speech.py` loads cached extracted voice conditioning when its source
+WAV and model identity still match; otherwise it reads the WAV, prepares the
+speaker reference, and writes a private local cache entry for the next launch.
+It also converts generated float frames to PCM16 and exposes cancellable Qwen
+frame iteration. `src/sura/service.py` handles
 WebSocket sessions, bounded text/audio queues, turn IDs, stop controls, and
 back-pressure. Network I/O stays on the asyncio loop; native Qwen work runs in
 a worker thread so the server can receive stop messages while audio is being

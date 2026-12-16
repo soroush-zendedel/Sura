@@ -57,6 +57,8 @@ class AppConfig:
     cpu_codec_threads: int = 6
     cpu_stream_frames: int = 4
     segment_max_chars: int = 180
+    paragraph_based: bool = True
+    paragraph_max_chars: int = 1200
     batch_cpu_threads: int | None = None
     batch_cpu_codec_threads: int | None = None
     batch_cpu_stream_frames: int | None = None
@@ -118,6 +120,8 @@ _FIELDS = {
     "cpu_codec_threads": ("tts", "cpu_codec_threads", "QWEN_CPU_CODEC_THREADS", int, 6),
     "cpu_stream_frames": ("tts", "cpu_stream_frames", "QWEN_CPU_STREAM_FRAMES", int, 4),
     "segment_max_chars": ("tts", "segment_max_chars", "SURA_SEGMENT_MAX_CHARS", int, 180),
+    "paragraph_based": ("tts", "paragraph_based", "SURA_PARAGRAPH_BASED", _boolean, True),
+    "paragraph_max_chars": ("tts", "paragraph_max_chars", "SURA_PARAGRAPH_MAX_CHARS", int, 1200),
     "batch_cpu_threads": ("tts.batch", "cpu_threads", "SURA_BATCH_CPU_THREADS", int, None),
     "batch_cpu_codec_threads": ("tts.batch", "cpu_codec_threads", "SURA_BATCH_CPU_CODEC_THREADS", int, None),
     "batch_cpu_stream_frames": ("tts.batch", "cpu_stream_frames", "SURA_BATCH_CPU_STREAM_FRAMES", int, None),
@@ -270,6 +274,8 @@ def validate_config(config: AppConfig, *, require_runtime_paths: bool = False) -
         raise ConfigError("tts.cpu_stream_frames must be zero (automatic) or a positive integer")
     if config.segment_max_chars < 40:
         raise ConfigError("tts.segment_max_chars must be at least 40 characters")
+    if config.paragraph_max_chars < 40:
+        raise ConfigError("tts.paragraph_max_chars must be at least 40 characters")
     if config.default_emotion_id not in SUPPORTED_EMOTION_IDS:
         raise ConfigError(f"tts.default_emotion_id must be a supported emotion ID; got {config.default_emotion_id!r}")
     for key in ("batch_cpu_threads", "batch_cpu_codec_threads", "batch_cpu_stream_frames"):

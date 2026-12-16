@@ -16,6 +16,8 @@ suppressed internal child-process flags are intentionally omitted.
   `neutral.wav`; it does not combine profiles across personas.
 - Uses `personas/default/neutral.wav` automatically when no custom persona or
   reference is configured. A user-provided reference remains optional.
+- Caches extracted persona voice conditioning in the user's local cache so
+  subsequent launches do not decode and profile unchanged WAV files again.
 - Returns mono 24 kHz signed 16-bit little-endian PCM to WebSocket clients.
 
 The emotion catalog gives wording guidance to the prompt LLM. The current Base
@@ -59,6 +61,9 @@ reference transcripts are redacted.
 | `sura --background` | Start the WebSocket server detached in the current directory. |
 | `sura --status` | Show server status, recent server log lines, and recent one-shot run history for the current directory. |
 | `sura --stop` | Stop the background server associated with the current directory. |
+| `sura --clean-cache` | Remove Sura's cached persona voice conditioning without loading models or reading the config. |
+| `sura --cache [--config FILE]` | Load configured personas and create missing `.spk`/`.rvq` cache files. Requires the configured Qwen model. |
+| `sura --list-cache` | List cached profile metadata without loading config or models. |
 | `sura setup [--config FILE]` | Interactively collect missing model paths and save configuration. |
 | `sura say TEXT` | Synthesize supplied text directly, without an LLM. |
 | `sura say FILE.txt` | Read UTF-8 text from a `.txt` file and synthesize it. |
@@ -106,6 +111,9 @@ configure the server.
 | `--background` | Detach the server, or detach an LLM batch job when paired with a prompt and `--batch`. |
 | `--status` | Show current-directory background status and recent logs/history. |
 | `--stop` | Stop the current-directory background server. |
+| `--clean-cache` | Remove Sura's cached persona voice conditioning; does not load models or delete model downloads. |
+| `--cache` | Load configured persona WAVs and create missing voice cache pairs; requires model paths. Use alone, optionally with `--config`. |
+| `--list-cache` | Print cached profile rows without loading configuration or models. |
 | `--talker FILE.gguf` | Override the Qwen talker model path. |
 | `--codec FILE.gguf` | Override the Qwen codec model path. |
 | `--voice FILE.wav` | Supply a legacy single reference WAV, replacing automatic bundled default discovery when used. |
@@ -159,6 +167,8 @@ cpu_threads = 6
 cpu_codec_threads = 6
 cpu_stream_frames = 4
 segment_max_chars = 180
+paragraph_based = true
+paragraph_max_chars = 1200
 save_audio = true
 save_text = true
 
@@ -194,6 +204,8 @@ model = "your-model-name"
 | `[tts].cpu_codec_threads` | `QWEN_CPU_CODEC_THREADS` | `6`; zero means automatic. |
 | `[tts].cpu_stream_frames` | `QWEN_CPU_STREAM_FRAMES` | `4`; zero means automatic. |
 | `[tts].segment_max_chars` | `SURA_SEGMENT_MAX_CHARS` | `180`; minimum 40. |
+| `[tts].paragraph_based` | `SURA_PARAGRAPH_BASED` | `true`; accepts true/false, 1/0, yes/no, on/off. Newlines end paragraphs; each paragraph uses a separate native synthesis call. |
+| `[tts].paragraph_max_chars` | `SURA_PARAGRAPH_MAX_CHARS` | `1200`; minimum 40. Oversized paragraphs split at word boundaries where possible. |
 | `[tts].save_audio` | `SURA_SAVE_AUDIO` | `true`; accepts true/false, 1/0, yes/no, on/off. |
 | `[tts].save_text` | `SURA_SAVE_TEXT` | `true`; same boolean forms. |
 | `[tts.batch].cpu_threads` | `SURA_BATCH_CPU_THREADS` | Unset inherits `[tts].cpu_threads`. |
@@ -318,5 +330,23 @@ Known protocol error codes: `invalid_message`, `invalid_turn_id`,
 - The WebSocket service stays idle until a client starts work; it does not
   launch an LLM. Prompt CLI mode is separately configured and uses only
   `llama_cpp` or `ollama`.
+- Extracted speaker/codec conditioning is stored under
+  `$XDG_CACHE_HOME/sura/voice-references/`, or `~/.cache/sura/voice-references/`
+  when `XDG_CACHE_HOME` is unset. The cache is private derived voice data,
+  outside the repository, and uses restrictive permissions. It is keyed by
+  reference audio content/path, model file metadata, codebook count, and native
+  runtime version. Changed WAV content, model files, or runtime version causes
+  re-extraction. First use of each configured persona WAV decodes and extracts
+  its conditioning, then writes a `.spk`/`.rvq` pair with a hash-named basename;
+  a private JSON sidecar records its persona, emotion, and source WAV for
+  `--list-cache`. Later launches load that pair without decoding the WAV. Run
+  `sura --clean-cache` to remove only this cache and rebuild it on the next
+  startup. This command leaves downloaded model files and other caches alone.
+- `sura --cache` initializes the configured Qwen model and visits every WAV
+  discovered under the configured persona directory, creating only missing
+  cache pairs. When `tts.personas_dir`/`SURA_PERSONAS_DIR` is unset, only the
+  automatically discovered bundled default persona is available. `sura
+  --list-cache` prints persona ID, emotion ID, reference WAV path, and cache
+  key for each complete pair; it works offline and does not read the TOML file.
 - Background PID/log files and CLI run history are local to the current working
   directory under `.sura-runtime/`; `--status` reports recent entries.

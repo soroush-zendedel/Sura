@@ -14,6 +14,98 @@ from sura.llm import LlmClient
 
 
 class LlmClientTests(unittest.TestCase):
+    def test_batch_prints_complete_llm_response_before_synthesis(self):
+        order = []
+
+        class FakeLlm:
+            def title(self, _prompt):
+                return "A Title"
+
+            def stream(self, _prompt):
+                yield "First paragraph.\n"
+                yield "Second paragraph."
+
+        class FakeSpeech:
+            persona_ids = {"default"}
+
+            def stream(self, text, persona_id="default", emotion_id="neutral"):
+                order.append(("synthesis", text))
+                yield np.array([0.1, -0.1], dtype=np.float32)
+
+            def close(self):
+                pass
+
+        class FakeWriter:
+            path = Path("batch.wav")
+
+            def write(self, _frame):
+                pass
+
+            def close(self):
+                pass
+
+            def discard(self):
+                pass
+
+        config = AppConfig(
+            talker_gguf=Path("talker.gguf"), codec_gguf=Path("codec.gguf"),
+            llm_provider="ollama", llm_base_url="http://localhost:11434",
+            llm_model="local-model",
+        )
+        output = io.StringIO()
+        with patch("sura.llm.LlmClient", return_value=FakeLlm()), \
+                patch("sura.speech.QwenSpeech", return_value=FakeSpeech()), \
+                patch("sura.speech.WavWriter", return_value=FakeWriter()), \
+                patch("sura.app._write_text_atomically"), \
+                contextlib.redirect_stdout(output):
+            result = _synthesize_once(
+                config, "Tell me something", None,
+                argparse.ArgumentParser(prog="sura"), mode="ask", batch=True,
+                play_audio=False, save_audio=True, save_text=False,
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(output.getvalue().count("First paragraph.\nSecond paragraph."), 1)
+        self.assertEqual(order, [
+            ("synthesis", "First paragraph."),
+            ("synthesis", "Second paragraph."),
+        ])
+
+    def test_direct_say_passes_cpu_and_profile_settings_to_speech_runtime(self):
+        class FakeSpeech:
+            persona_ids = {"default", "sura"}
+
+            def stream(self, _text, persona_id="default", emotion_id="neutral"):
+                self.selected = (persona_id, emotion_id)
+                yield np.array([0.1, -0.1], dtype=np.float32)
+
+            def close(self):
+                pass
+
+        config = AppConfig(
+            talker_gguf=Path("talker.gguf"),
+            codec_gguf=Path("codec.gguf"),
+            cpu_threads=3,
+            cpu_codec_threads=5,
+            cpu_stream_frames=2,
+            segment_max_chars=96,
+            paragraph_based=False,
+        )
+        speech = FakeSpeech()
+        with patch("sura.speech.QwenSpeech", return_value=speech) as speech_ctor, \
+                contextlib.redirect_stdout(io.StringIO()):
+            result = _synthesize_once(
+                config, "Hello there.", None, argparse.ArgumentParser(prog="sura"),
+                mode="say", persona_id="sura", emotion_id="cheerful",
+                play_audio=False, save_audio=False, save_text=False,
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(speech_ctor.call_args.kwargs["cpu_threads"], 3)
+        self.assertEqual(speech_ctor.call_args.kwargs["cpu_codec_threads"], 5)
+        self.assertEqual(speech_ctor.call_args.kwargs["cpu_stream_frames"], 2)
+        self.assertEqual(speech.selected, ("sura", "cheerful"))
+
     def test_llama_cpp_stream_sends_narrator_prompt_and_auth(self):
         response = io.BytesIO(
             b'data: {"choices":[{"delta":{"content":"Hello."}}]}\n\n'
@@ -108,22 +200,30 @@ class LlmClientTests(unittest.TestCase):
             llm_provider="ollama",
             llm_base_url="http://127.0.0.1:11434",
             llm_model="local-model",
+            cpu_threads=3,
+            cpu_codec_threads=5,
+            cpu_stream_frames=2,
+            segment_max_chars=96,
+            paragraph_based=False,
         )
         speech = FakeSpeech()
         writer = FakeWriter()
         with patch("sura.llm.LlmClient", return_value=FakeLlm()), \
-                patch("sura.speech.QwenSpeech", return_value=speech), \
+                patch("sura.speech.QwenSpeech", return_value=speech) as speech_ctor, \
                 patch("sura.speech.WavWriter", return_value=writer), \
                 patch("sura.app._write_text_atomically"), \
                 contextlib.redirect_stdout(io.StringIO()):
             result = _synthesize_once(
                 config, "Explain Linux", None, argparse.ArgumentParser(prog="sura"),
-                mode="ask", persona_id="cheerful", emotion_id="calm"
+                mode="ask", persona_id="cheerful", emotion_id="calm", play_audio=False
             )
 
         self.assertEqual(result, 0)
         self.assertEqual(speech.sentences, ["First sentence.", "Second sentence."])
         self.assertEqual(speech.selected_profiles, [("cheerful", "calm"), ("cheerful", "calm")])
+        self.assertEqual(speech_ctor.call_args.kwargs["cpu_threads"], 3)
+        self.assertEqual(speech_ctor.call_args.kwargs["cpu_codec_threads"], 5)
+        self.assertEqual(speech_ctor.call_args.kwargs["cpu_stream_frames"], 2)
         self.assertEqual(len(writer.frames), 3)  # two audio writes plus the inter-sentence pause
         self.assertTrue(writer.closed)
 

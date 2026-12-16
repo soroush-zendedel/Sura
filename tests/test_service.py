@@ -106,6 +106,31 @@ class SpeechServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(isinstance(item, bytes) for item in websocket.sent))
         self.assertIn("turn_ended", [event["type"] for event in events])
 
+    async def test_paragraph_mode_uses_fresh_native_call_per_paragraph_in_one_turn(self):
+        speech = FakeSpeech()
+        websocket = FakeWebSocket()
+        handler = asyncio.create_task(SpeechWebSocketServer(
+            speech, paragraph_based=True
+        ).handler(websocket))
+        await websocket.wait_for(lambda sent: any(isinstance(item, str) and
+            json.loads(item).get("type") == "ready" for item in sent))
+
+        await websocket.feed({"type": "start", "turn_id": "paragraphs"})
+        await websocket.feed({"type": "text", "turn_id": "paragraphs",
+                              "text": "First. Second."})
+        await websocket.feed({"type": "text", "turn_id": "paragraphs",
+                              "text": "\nNext paragraph.\n"})
+        await websocket.feed({"type": "end", "turn_id": "paragraphs"})
+        await websocket.wait_for(lambda sent: any(isinstance(item, str) and
+            json.loads(item).get("type") == "turn_ended" for item in sent))
+        await websocket.close_input()
+        await handler
+
+        self.assertEqual([item[0] for item in speech.requested],
+                         ["First. Second.", "Next paragraph."])
+        self.assertEqual({event.get("turn_id") for event in websocket.events()
+                          if event.get("type") == "turn_ended"}, {"paragraphs"})
+
     async def test_server_cli_defaults_apply_when_client_omits_persona_and_emotion(self):
         speech = FakeSpeech()
         websocket = FakeWebSocket()

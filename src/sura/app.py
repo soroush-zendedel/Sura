@@ -64,6 +64,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="stop the background server started from this directory")
     parser.add_argument("--status", action="store_true",
                         help="show background server status and recent log output")
+    parser.add_argument("--clean-cache", action="store_true",
+                        help="remove Sura's cached persona voice conditioning (not model files)")
+    parser.add_argument("--cache", action="store_true",
+                        help="load the configured personas and create missing .spk/.rvq cache files")
+    parser.add_argument("--list-cache", action="store_true",
+                        help="list cached persona .spk/.rvq profiles without loading models")
     parser.add_argument("--_background-child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--_batch-child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--_batch-job-id", help=argparse.SUPPRESS)
@@ -99,8 +105,52 @@ def main(argv: list[str] | None = None) -> int:
                         help="print effective settings without loading models")
     args = parser.parse_args(arguments)
 
-    if sum((args.background, args.stop, args.status)) > 1:
-        parser.error("choose only one of --background, --stop, or --status")
+    if sum((args.background, args.stop, args.status, args.clean_cache,
+            args.cache, args.list_cache)) > 1:
+        parser.error("choose only one server or cache action")
+
+    if args.clean_cache:
+        if one_shot_requested or arguments != ["--clean-cache"]:
+            parser.error("--clean-cache must be used by itself: sura --clean-cache")
+        from .speech import clean_voice_cache
+
+        try:
+            cache_dir, file_count, total_bytes = clean_voice_cache()
+        except (OSError, RuntimeError) as exc:
+            parser.error(str(exc))
+        if file_count:
+            print(f"Removed {file_count} cached voice files ({total_bytes} bytes) from {cache_dir}")
+        else:
+            print(f"Sura voice cache is already empty: {cache_dir}")
+        return 0
+
+    if args.list_cache:
+        if one_shot_requested or arguments != ["--list-cache"]:
+            parser.error("--list-cache must be used by itself: sura --list-cache")
+        from .speech import list_voice_cache
+
+        try:
+            cache_dir, entries = list_voice_cache()
+        except (OSError, RuntimeError) as exc:
+            parser.error(str(exc))
+        print(f"Sura voice-reference cache: {cache_dir}")
+        if not entries:
+            print("No cached voice profiles found.")
+            return 0
+        print(f"{'PERSONA':<16} {'EMOTION':<16} {'REFERENCE WAV':<54} CACHE KEY")
+        for entry in entries:
+            print(f"{entry['persona_id']:<16} {entry['emotion_id']:<16} "
+                  f"{entry['reference_wav']:<54} {entry['cache_key']}")
+        print(f"Total: {len(entries)} cached profile(s)")
+        return 0
+
+    if args.cache:
+        allowed = {"cache", "config"}
+        extra_options = [name for name, value in vars(args).items()
+                         if name not in allowed and not name.startswith("_")
+                         and value not in (None, False)]
+        if one_shot_requested or extra_options:
+            parser.error("--cache accepts only an optional --config path and must not be combined with synthesis options")
 
     if one_shot_requested and args.text_or_file is None:
         parser.error("provide text after 'say' or a prompt after 'ask'")
@@ -128,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         validate_config(config, require_runtime_paths=True)
         selected_emotion_id = (args.emotion_id if args.emotion_id is not None
                                else config.default_emotion_id)
-        if args.text_or_file is None and not (args.stop or args.status):
+        if args.text_or_file is None and not (args.stop or args.status or args.cache):
             server_persona_id = args.persona_id or config.default_persona_id
             if server_persona_id not in (config.personas or {}):
                 parser.error(f"unknown persona: {server_persona_id}")
@@ -142,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
+        if args.cache:
+            return _cache_persona_profiles(config)
         if args.text_or_file is not None:
             if args.batch and args.background and not args._batch_child:
                 return _start_background_batch(arguments, config, args.text_or_file,
@@ -178,6 +230,44 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
         parser.error(str(exc))
+    return 0
+
+
+def _cache_persona_profiles(config: AppConfig) -> int:
+    from .speech import QwenSpeech, quiet_native_output, voice_cache_dir
+
+    personas = {persona: {emotion: (profile.reference_wav, profile.reference_text)
+                          for emotion, profile in emotions.items()}
+                for persona, emotions in (config.personas or {}).items()}
+    speech = None
+    try:
+        with quiet_native_output():
+            speech = QwenSpeech(
+                config.talker_gguf,
+                config.codec_gguf,
+                # Cache the persona directory as declared, including a default
+                # neutral WAV that a legacy single-reference override may shadow
+                # during normal synthesis.
+                None,
+                voice_profiles={},
+                personas=personas,
+                default_persona_id=config.default_persona_id,
+                language=config.language,
+                cpu_threads=config.cpu_threads,
+                cpu_codec_threads=config.cpu_codec_threads,
+                cpu_stream_frames=config.cpu_stream_frames,
+            )
+    finally:
+        if speech is not None:
+            with quiet_native_output():
+                speech.close()
+
+    total = sum(len(emotions) for emotions in (config.personas or {}).values())
+    if config.voice_profiles:
+        total = max(total, len(config.voice_profiles))
+    stats = speech.cache_stats
+    print(f"Persona voice cache ready: {total} WAV profile(s) at {voice_cache_dir()}")
+    print(f"Loaded: {stats['loaded']}  Created: {stats['created']}  Not cached: {stats['uncached']}")
     return 0
 
 
@@ -563,6 +653,8 @@ def _complete_runtime_config(config: AppConfig, *, save_to: Path | None = None) 
         cpu_codec_threads=config.cpu_codec_threads,
         cpu_stream_frames=config.cpu_stream_frames,
         segment_max_chars=config.segment_max_chars,
+        paragraph_based=config.paragraph_based,
+        paragraph_max_chars=config.paragraph_max_chars,
         batch_cpu_threads=config.batch_cpu_threads,
         batch_cpu_codec_threads=config.batch_cpu_codec_threads,
         batch_cpu_stream_frames=config.batch_cpu_stream_frames,
@@ -625,6 +717,8 @@ def _write_config(path: Path, config: AppConfig) -> None:
         f"cpu_codec_threads = {config.cpu_codec_threads}",
         f"cpu_stream_frames = {config.cpu_stream_frames}",
         f"segment_max_chars = {config.segment_max_chars}",
+        f"paragraph_based = {str(config.paragraph_based).lower()}",
+        f"paragraph_max_chars = {config.paragraph_max_chars}",
         f"save_audio = {str(config.save_audio).lower()}",
         f"save_text = {str(config.save_text).lower()}",
     ))
@@ -688,7 +782,8 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
 
     import numpy as np
 
-    from .speech import AudioPlayer, QwenSpeech, WavWriter, quiet_native_output, sentence_fragments
+    from .speech import (AudioPlayer, QwenSpeech, WavWriter, paragraph_fragments,
+                         quiet_native_output, sentence_fragments)
 
     writer = None
     speech = None
@@ -722,9 +817,10 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
             chunks = _queued_llm_chunks(llm, text_or_file)
             if batch:
                 print("Waiting for the complete LLM response...", file=sys.stderr)
-                chunks = iter(("".join(chunks),))
-                print("\nLLM response ready. Generating one complete audio segment...",
-                      file=sys.stderr)
+                full_response = "".join(chunks)
+                print("\nLLM response ready. Generating audio:", file=sys.stderr)
+                print(f"\n{full_response.strip()}\n", flush=True)
+                chunks = iter((full_response,))
         with quiet_native_output():
             profiles = {key: (value.reference_wav, value.reference_text)
                         for key, value in (config.voice_profiles or {}).items()}
@@ -755,13 +851,19 @@ def _synthesize_once(config: AppConfig, text_or_file: str, output: Path | None,
             chunks = _capture_text(chunks, spoken_text)
         received_text = False
         sentence_count = 0
-        segments = (chunks if batch else
-                    sentence_fragments(_show_chunks(chunks, enabled=mode == "ask"),
-                                       max_chars=config.segment_max_chars))
+        display_stream = mode == "ask" and not batch
+        if config.paragraph_based:
+            segments = paragraph_fragments(_show_chunks(chunks, enabled=display_stream),
+                                           max_chars=config.paragraph_max_chars)
+        elif batch:
+            segments = chunks
+        else:
+            segments = sentence_fragments(_show_chunks(chunks, enabled=display_stream),
+                                          max_chars=config.segment_max_chars)
         frame_count = 0
         for sentence in segments:
             received_text = True
-            if sentence_count:
+            if sentence_count and not config.paragraph_based:
                 pause = np.zeros(round(0.22 * 24_000), dtype=np.float32)
                 if writer is not None:
                     writer.write(pause)

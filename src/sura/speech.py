@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import queue
 import shutil
@@ -18,6 +20,185 @@ import soundfile as sf
 
 
 SAMPLE_RATE = 24_000
+VOICE_CACHE_VERSION = 1
+
+
+def voice_cache_dir() -> Path:
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return cache_root / "sura" / "voice-references"
+
+
+def clean_voice_cache() -> tuple[Path, int, int]:
+    """Remove Sura's derived voice cache and report file count and bytes freed."""
+    cache_dir = voice_cache_dir()
+    if cache_dir.is_symlink():
+        raise RuntimeError(f"refusing to remove voice cache symlink: {cache_dir}")
+    if not cache_dir.exists():
+        return cache_dir, 0, 0
+
+    file_count = 0
+    total_bytes = 0
+    for path in cache_dir.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        file_count += 1
+        total_bytes += path.stat().st_size
+    shutil.rmtree(cache_dir)
+    return cache_dir, file_count, total_bytes
+
+
+def list_voice_cache() -> tuple[Path, list[dict[str, str]]]:
+    """List complete cached voice pairs, including older entries without metadata."""
+    cache_dir = voice_cache_dir()
+    if cache_dir.is_symlink():
+        raise RuntimeError(f"refusing to list voice cache symlink: {cache_dir}")
+    entries: list[dict[str, str]] = []
+    if not cache_dir.is_dir():
+        return cache_dir, entries
+
+    seen_keys: set[str] = set()
+    for metadata_path in sorted(cache_dir.glob("*.json")):
+        key = metadata_path.stem
+        speaker_path = cache_dir / f"{key}.spk"
+        codes_path = cache_dir / f"{key}.rvq"
+        if not speaker_path.is_file() or not codes_path.is_file():
+            continue
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            metadata = {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        entries.append({
+            "persona_id": str(metadata.get("persona_id", "unknown")),
+            "emotion_id": str(metadata.get("emotion_id", "unknown")),
+            "reference_wav": str(metadata.get("reference_wav", "unknown")),
+            "cache_key": key,
+        })
+        seen_keys.add(key)
+
+    # Show complete older cache pairs that predate per-profile metadata files.
+    for speaker_path in sorted(cache_dir.glob("*.spk")):
+        key = speaker_path.stem
+        if key in seen_keys or not (cache_dir / f"{key}.rvq").is_file():
+            continue
+        entries.append({"persona_id": "unknown", "emotion_id": "unknown",
+                        "reference_wav": "metadata unavailable", "cache_key": key})
+    entries.sort(key=lambda item: (item["persona_id"], item["emotion_id"], item["cache_key"]))
+    return cache_dir, entries
+
+
+def _file_signature(path: Path) -> dict[str, int | str]:
+    resolved = path.expanduser().resolve()
+    stat = resolved.stat()
+    return {"path": str(resolved), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+
+def _voice_cache_key(profile_path: Path, talker: Path, codec: Path,
+                     runtime_version: str, num_codebooks: int) -> str:
+    digest = hashlib.sha256()
+    with profile_path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    identity = {
+        "cache_version": VOICE_CACHE_VERSION,
+        "profile": _file_signature(profile_path),
+        "audio_sha256": digest.hexdigest(),
+        "talker": _file_signature(talker),
+        "codec": _file_signature(codec),
+        "runtime_version": runtime_version,
+        "num_codebooks": num_codebooks,
+    }
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _write_voice_cache_manifest(path: Path, *, persona_id: str, emotion_id: str,
+                                profile_path: Path, key: str) -> None:
+    metadata = {
+        "persona_id": persona_id,
+        "emotion_id": emotion_id,
+        "reference_wav": str(profile_path.expanduser().resolve()),
+        "cache_key": key,
+    }
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".voice-meta-", dir=path.parent)
+    temporary_path = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as target:
+            json.dump(metadata, target, indent=2)
+            target.write("\n")
+        os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _load_or_extract_voice_ref(native, profile_path: Path, talker: Path, codec: Path,
+                               runtime_version: str, persona_id: str, emotion_id: str,
+                               extract):
+    """Reuse extracted voice conditioning from the local cache when possible."""
+    try:
+        key = _voice_cache_key(profile_path, talker, codec, runtime_version,
+                               native.num_codebooks())
+        cache_dir = voice_cache_dir()
+        spk_path = cache_dir / f"{key}.spk"
+        rvq_path = cache_dir / f"{key}.rvq"
+        metadata_path = cache_dir / f"{key}.json"
+        if spk_path.is_file() and rvq_path.is_file():
+            try:
+                voice_ref = native.load_voice_ref(spk_path, rvq_path)
+            except Exception:
+                # Invalid or incompatible cache entries are regenerated below.
+                pass
+            else:
+                if not metadata_path.is_file():
+                    try:
+                        cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        os.chmod(cache_dir, 0o700)
+                        _write_voice_cache_manifest(metadata_path, persona_id=persona_id,
+                                                    emotion_id=emotion_id,
+                                                    profile_path=profile_path, key=key)
+                    except OSError:
+                        pass
+                return voice_ref, "loaded"
+    except OSError:
+        # A cache that cannot be read must not make speech synthesis unavailable.
+        key = None
+        cache_dir = None
+        spk_path = rvq_path = None
+
+    voice_ref = extract()
+    if key is None or cache_dir is None or spk_path is None or rvq_path is None:
+        return voice_ref, "uncached"
+
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(cache_dir, 0o700)
+        temporary_dir = Path(tempfile.mkdtemp(prefix="voice-ref-", dir=cache_dir))
+        try:
+            temporary_spk = temporary_dir / f"{key}.spk"
+            temporary_rvq = temporary_dir / f"{key}.rvq"
+            voice_ref.save(temporary_spk, temporary_rvq)
+            os.chmod(temporary_spk, 0o600)
+            os.chmod(temporary_rvq, 0o600)
+            try:
+                os.replace(temporary_spk, spk_path)
+                os.replace(temporary_rvq, rvq_path)
+                _write_voice_cache_manifest(cache_dir / f"{key}.json",
+                                            persona_id=persona_id, emotion_id=emotion_id,
+                                            profile_path=profile_path, key=key)
+            except OSError:
+                # Another process may have published this same key meanwhile.
+                if not (spk_path.is_file() and rvq_path.is_file()):
+                    raise
+        finally:
+            if temporary_dir.exists():
+                shutil.rmtree(temporary_dir, ignore_errors=True)
+        return voice_ref, "created"
+    except Exception:
+        # Persistence is an optimization; the already-extracted profile remains usable.
+        pass
+    return voice_ref, "uncached"
 
 
 @contextmanager
@@ -80,7 +261,9 @@ class QwenSpeech:
             cpu_codec_threads=cpu_codec_threads,
             cpu_stream_frames=cpu_stream_frames,
         )
+        runtime_version = getattr(qwentts_cpp_cpu, "__version__", "unknown")
         self._voices = {}
+        self.cache_stats = {"loaded": 0, "created": 0, "uncached": 0}
         for persona_id, emotions in persona_profiles.items():
             if "neutral" not in emotions:
                 self._native.close()
@@ -90,17 +273,32 @@ class QwenSpeech:
                 if not Path(profile_path).is_file():
                     self._native.close()
                     raise FileNotFoundError(f"persona {persona_id!r} emotion {emotion_id!r} WAV does not exist: {profile_path}")
-                audio, rate = sf.read(profile_path, dtype="float32", always_2d=True)
-                if not len(audio) or rate <= 0:
+                def extract_profile(path=Path(profile_path), profile_persona=persona_id,
+                                    profile_emotion=emotion_id):
+                    audio, rate = sf.read(path, dtype="float32", always_2d=True)
+                    if not len(audio) or rate <= 0:
+                        raise ValueError(
+                            f"persona {profile_persona!r} emotion {profile_emotion!r} "
+                            "WAV contains no audio samples"
+                        )
+                    mono = audio.mean(axis=1)
+                    if rate != SAMPLE_RATE:
+                        old_x = np.arange(len(mono), dtype=np.float64) / rate
+                        new_len = round(len(mono) * SAMPLE_RATE / rate)
+                        new_x = np.arange(new_len, dtype=np.float64) / SAMPLE_RATE
+                        mono = np.interp(new_x, old_x, mono).astype(np.float32)
+                    return self._native.extract_voice_ref(mono)
+
+                try:
+                    voice_ref, cache_status = _load_or_extract_voice_ref(
+                        self._native, Path(profile_path), Path(talker), Path(codec),
+                        runtime_version, persona_id, emotion_id, extract_profile,
+                    )
+                except Exception:
                     self._native.close()
-                    raise ValueError(f"persona {persona_id!r} emotion {emotion_id!r} WAV contains no audio samples")
-                mono = audio.mean(axis=1)
-                if rate != SAMPLE_RATE:
-                    old_x = np.arange(len(mono), dtype=np.float64) / rate
-                    new_len = round(len(mono) * SAMPLE_RATE / rate)
-                    new_x = np.arange(new_len, dtype=np.float64) / SAMPLE_RATE
-                    mono = np.interp(new_x, old_x, mono).astype(np.float32)
-                self._voices[persona_id][emotion_id] = (self._native.extract_voice_ref(mono), profile_text.strip() or None)
+                    raise
+                self.cache_stats[cache_status] += 1
+                self._voices[persona_id][emotion_id] = (voice_ref, profile_text.strip() or None)
         self._language = language
         if default_persona_id not in self._voices:
             self._native.close()
@@ -198,6 +396,36 @@ def sentence_fragments(chunks: Iterator[str], *, max_chars: int = 180,
             yield from emit(fragment)
     if grouped:
         yield grouped
+
+
+def paragraph_fragments(chunks: Iterator[str], *, max_chars: int = 1200) -> Iterator[str]:
+    """Buffer streamed text until a newline, splitting only oversized paragraphs."""
+    pending = ""
+
+    def split_long_paragraph(paragraph: str):
+        while len(paragraph) > max_chars:
+            boundary = paragraph.rfind(" ", 0, max_chars + 1)
+            if boundary < max_chars // 2:
+                boundary = max_chars
+            piece = paragraph[:boundary].strip()
+            if piece:
+                yield piece
+            paragraph = paragraph[boundary:].lstrip()
+        if paragraph.strip():
+            yield paragraph.strip()
+
+    for chunk in chunks:
+        pending += chunk.replace("\r", "")
+        while "\n" in pending:
+            paragraph, pending = pending.split("\n", 1)
+            yield from split_long_paragraph(paragraph)
+        while len(pending) > max_chars:
+            boundary = pending.rfind(" ", 0, max_chars + 1)
+            if boundary < max_chars // 2:
+                boundary = max_chars
+            yield pending[:boundary].strip()
+            pending = pending[boundary:].lstrip()
+    yield from split_long_paragraph(pending)
 
 
 def pcm16_bytes(samples: np.ndarray) -> bytes:
