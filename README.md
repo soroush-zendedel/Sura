@@ -1,5 +1,9 @@
 # Sura — Real-Time LLM Speech
 
+For every CLI option, TOML setting and environment variable, persona rule,
+WebSocket field/event, limit, and error code, see the
+[complete interface reference](docs/interface-reference.md).
+
 Sura receives text streams from external LLM clients and returns CPU Qwen TTS
 audio. Its optional command-line mode can also send a prompt to an explicitly
 configured llama.cpp or Ollama endpoint, then stream the response into Qwen
@@ -84,17 +88,19 @@ or launched. Supported names include `SURA_HOST`, `SURA_PORT`,
 `QWEN_TALKER_GGUF`, `QWEN_CODEC_GGUF`, `VOICE_REFERENCE_WAV`,
 `VOICE_REFERENCE_TEXT`, `VOICE_LANGUAGE`, `QWEN_CPU_THREADS`,
 `QWEN_CPU_CODEC_THREADS`, `QWEN_CPU_STREAM_FRAMES`, `SURA_SEGMENT_MAX_CHARS`,
-`SURA_DEFAULT_PERSONA_ID`, `SURA_DEFAULT_EMOTION_ID`, `SURA_SAVE_AUDIO`, and
-`SURA_SAVE_TEXT`. Relative paths in TOML
-are resolved from that file's directory; environment and CLI
-paths are resolved from the working directory. If required model or voice
-paths are still missing in an interactive terminal, Sura explains which file
-is needed, shows a filename/path example, and asks for its location. If no
-config exists, this starts first-run setup; Sura saves the completed settings
-to `./sura.toml` (or to the path selected by `--config` or `SURA_CONFIG`).
-Later commands reuse those saved paths. In a non-interactive terminal, Sura
-prints the missing setting names and how to provide them instead of waiting
-for input.
+`SURA_DEFAULT_PERSONA_ID`, `SURA_DEFAULT_EMOTION_ID`, `SURA_PERSONAS_DIR`,
+`SURA_SAVE_AUDIO`, `SURA_SAVE_TEXT`, `SURA_BATCH_CPU_THREADS`,
+`SURA_BATCH_CPU_CODEC_THREADS`, `SURA_BATCH_CPU_STREAM_FRAMES`,
+`SURA_LLM_PROVIDER`, `SURA_LLM_URL`, `SURA_LLM_MODEL`, `SURA_LLM_API_KEY`,
+`SURA_LLM_INSTRUCTIONS`, and `SURA_CONFIG`. Relative paths in TOML are
+resolved from that file's directory; environment and CLI paths are resolved
+from the working directory. If model paths are still missing in an interactive
+terminal, Sura asks for local paths when download is declined or unavailable.
+The bundled `personas/default/neutral.wav` is found automatically, so a user
+does not need to supply a voice reference. Sura saves completed model settings
+to `./sura.toml` (or to the path selected by `--config` or `SURA_CONFIG`). In a
+non-interactive terminal, it prints missing setting names and how to provide
+them instead of waiting for input.
 
 When both GGUF paths are missing in an interactive first run, Sura first checks
 the Hugging Face cache. If the tested Qwen3-TTS 0.6B Base Q4_K_M pair is not
@@ -274,6 +280,10 @@ runtime supports them. Emotion reference recordings should use the same voice
 if they are meant to preserve the speaker's accent and identity.
 
 ## Text and audio protocol
+
+This section is a quick example; the full request, event, field, limit, and
+error-code reference is in
+[docs/interface-reference.md](docs/interface-reference.md#websocket-protocol-sura-v1).
 
 Connect to `ws://127.0.0.1:3333/v1/stream`. Sura sends a `ready` JSON message
 when connected; it does not synthesize while waiting. An LLM client can start

@@ -45,18 +45,34 @@ this as a general-purpose TTS library.
 - Keep dependencies, startup settings, and runtime structure minimal. Avoid
   Python framework coupling where a small standard-library interface suffices.
 
+## Documentation contract
+
+- Treat current source and executable help as authoritative for supported
+  behavior. Keep `README.md`, `sura.example.toml`, and
+  [`docs/interface-reference.md`](docs/interface-reference.md) in sync with all
+  user-visible CLI commands and options, TOML keys, environment variables,
+  WebSocket requests/events, limits, and fallbacks.
+- When a source change adds, removes, or changes a supported interface, update
+  the reference and the relevant quick-start or architecture docs in the same
+  work. Include copyable examples and state runtime limitations accurately.
+- Document supported product functions (CLI, setup/configuration, and
+  WebSocket protocol); private Python helpers and suppressed internal CLI
+  flags are implementation details, not public API.
+- Keep `docs/project-plan.md` as the phase checklist and update handoff notes
+  when the current phase or verification state changes. Do not copy stale
+  historical test counts or local paths into current guidance.
+
 ## Audio and voice assets
 
 - `reference-audio/` is the user's own voice and is available for local
   development/testing. Keep it out of public source unless the user explicitly
   decides to publish it.
-- Existing premade emotion recordings under
-  `test-assets/voices/emotions/` are not the user's voice. Keep WAV files out
-  of `tests/`; use the fixture catalog/helper to locate them. They may be used
-  as organized development fixtures, but must not be part of public source. If
-  desired, package them as a separate, clearly labeled GitHub release asset;
-  do not silently bundle them with the application or source archive. The user
-  may replace them with their own emotion recordings later.
+- The explicitly selected `personas/default/neutral.wav` is included with its
+  license. Other persona recordings under `personas/` need clear provenance
+  and a distribution decision; current Sura emotion recordings are local-only
+  and excluded from public source. Keep WAV fixtures out of `tests/`; use the
+  fixture catalog/helper where applicable. Do not silently bundle local
+  recordings with application/source archives.
 - Do not commit model weights, user recordings, virtual environments, compiled
   binaries, build outputs, caches, or local server checkouts as application
   source. Preserve existing user files while auditing; never delete assets
@@ -68,10 +84,9 @@ The authoritative checklist, expected deliverables, and acceptance criteria
 for each phase are in [`docs/project-plan.md`](docs/project-plan.md). Work one
 phase at a time. Complete its checklist, run focused verification once, and
 update the phase documentation with the resulting commands, configuration,
-and known limits. Phase 3 is the next planned phase: real CPU Qwen GGUF
-verification, WebSocket streaming/stop behavior, CLI paths, and an accurate
-record of supported runtime features. The user creates commits; leave
-completed phase changes reviewable and do not stage or commit them.
+and known limits. Read the current plan before choosing the next phase; do not
+hardcode a phase status here. The user creates commits; leave completed work
+reviewable and do not stage or commit it.
 
 Each phase must leave a usable, understandable state. Prefer moving excluded
 assets or obsolete source into a documented quarantine/recovery location
@@ -87,18 +102,14 @@ contract for PyPI publication.
 
 ## Verification state
 
-Phase 3's focused offline suite passes 21 tests. A real CPU Qwen direct-speech
-smoke and native cancellation through the mocked WebSocket boundary are
-recorded in `docs/phase-3-runtime-smoke.md`. The user's terminal log confirms a
-live llama.cpp prompt streamed text into Qwen and generated WAV audio. The CLI
-now plays frames through optional `ffplay`, suppresses native diagnostic output,
-and saves a WAV. The user reports that smooth audible chunk playback works
-with the native CPU settings set to 6/6/4; this runner has no `/dev/snd` to
-verify playback independently. The user's live WebSocket client smoke verified
-connection, streamed PCM, stop acknowledgement, and a fresh turn; this runner
-still denies loopback socket access. The current Base GGUF runtime
-reports no instruction channel; the emotion catalog does not establish audible
-emotion control. Do not claim these blocked capabilities as verified.
+The current runtime and phase evidence are recorded in
+[`docs/project-plan.md`](docs/project-plan.md),
+[`docs/phase-3-runtime-smoke.md`](docs/phase-3-runtime-smoke.md), and
+[`docs/emotion-profile-handoff.md`](docs/emotion-profile-handoff.md). Preserve
+the distinction between user-reported live checks and checks reproducible in
+the current runner. The tested Base GGUF runtime reports no instruction
+channel; the emotion catalog does not establish instruction-based audible
+emotion control.
 
 ## Reusable runners
 

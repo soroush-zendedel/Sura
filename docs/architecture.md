@@ -1,5 +1,9 @@
 # Sura architecture
 
+For the complete supported command, setting, and protocol reference, see
+[`interface-reference.md`](interface-reference.md). This note focuses on
+runtime structure and boundaries.
+
 ## Runtime shape
 
 Sura's WebSocket service is push-based TTS middleware. An LLM client sends its

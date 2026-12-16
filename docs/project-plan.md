@@ -35,6 +35,10 @@ only after release review. `tests/` is reserved for test code.
 - Keep the implementation transport- and engine-facing boundaries explicit
   and small. Document interfaces in plain terms so a future Go port can
   reproduce them without inheriting Python framework choices.
+- Keep [`interface-reference.md`](interface-reference.md), `README.md`, and
+  `sura.example.toml` synchronized with source. The reference covers every
+  supported CLI option, configuration/environment parameter, and WebSocket
+  request/event, including examples and known runtime limits.
 
 ## Phase 0 — inventory and initial source reduction (complete)
 
