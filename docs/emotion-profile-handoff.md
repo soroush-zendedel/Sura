@@ -85,6 +85,12 @@ remain ignored local fixtures. Nothing is staged or committed.
   `ref_spk_emb` alongside codes and a nonempty transcript with codes. Both
   tested conditioning strategies are therefore supported by the installed
   binding.
+- The binding can save/load this reusable conditioning as `.spk` and `.rvq`
+  files. Sura now stores them privately under the user's XDG cache (default
+  `~/.cache/sura/voice-references/`) and loads them on later process starts.
+  Cache keys include WAV content/path, model file metadata, codebook count, and
+  native runtime version. A cache hit skips WAV decode/resampling and native
+  voice extraction; a changed WAV or model/runtime identity triggers a miss.
 - Used the configured local Base Q4_K_M talker and 12 Hz Q4_K_M tokenizer,
   CPU settings 6/6/4, fixture IDs `neutral`, `calm`, `cheerful`, and `anger`,
   each matching transcript from `reference_texts.json`, and identical target
@@ -110,10 +116,12 @@ license need review before any separate public release asset is considered.
 
 ## Implementation test result
 
-`PYTHONPATH=src venv/bin/python -m unittest discover -s tests -v` passed 26
-tests. Coverage includes persona discovery and neutral requirements, one native
-model with multiple extracted references, persona/emotion selection, neutral
-fallback, unknown-ID rejection, per-turn selection, and stop behavior.
+Persona/profile checks cover persona discovery and neutral requirements, one
+native model with multiple profiles, persistent profile-cache reuse and WAV
+change invalidation, persona/emotion selection, neutral fallback, unknown-ID
+rejection, per-turn selection, and stop behavior. Current verification should
+be taken from the focused test commands reported for the current work rather
+than this historical handoff note.
 
 Real CPU smoke commands:
 

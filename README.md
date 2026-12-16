@@ -115,9 +115,13 @@ native synthesis segment. The default is 180 characters. Larger values let
 long unpunctuated text segments grow before Sura splits them; sentence
 punctuation still creates segment boundaries. Audio duration is not exact:
 speaking rate, punctuation, and language affect it. Compare settings such as
-180, 360, and 540 on the same text and machine. WebSocket mode continues to
-synthesize completed sentences as they arrive, to preserve prompt audio
-delivery; it does not wait to combine several short sentences.
+180, 360, and 540 on the same text and machine. By default, CLI and WebSocket
+input is buffered to newline paragraph boundaries. Each completed paragraph
+uses a fresh native synthesis call; the CLI writes all calls into one WAV, and
+WebSocket audio stays in the same turn. Set `[tts].paragraph_based = false`
+(or `SURA_PARAGRAPH_BASED=false`) for sentence segmentation. Paragraph mode
+waits for a newline before starting a paragraph and splits oversized
+paragraphs at `paragraph_max_chars` (default 1200).
 Alternatively, `sura setup` offers the same download choice or collects local
 paths, then saves them before the first run. Model weights remain outside the
 Sura application package; downloaded files live in the Hugging Face cache.
@@ -167,8 +171,9 @@ Environment overrides are `SURA_BATCH_CPU_THREADS`,
 `SURA_BATCH_CPU_CODEC_THREADS`, and `SURA_BATCH_CPU_STREAM_FRAMES`. These tune
 CPU work and native buffering for batch runs; model and voice paths remain
 shared, so the model's baseline memory footprint is also shared. Batch mode
-keeps generated answer text off the terminal and reports progress, then prints
-the paths to the finished audio and transcript. Combine `--batch --background`
+prints the complete LLM response after text generation, then reports audio
+progress while synthesis runs and prints paths to the finished audio and
+transcript. Combine `--batch --background`
 to run batch synthesis detached without playing the audio. The command prints
 a job ID, expected audio and transcript paths, and log path; follow progress
 with the shown `tail -f` command. The title is requested before detaching so
@@ -191,8 +196,10 @@ sura --output docker-explanation.wav "Explain what Docker is"
 
 One-shot commands play generated audio through `ffplay` when it is installed,
 and save the same audio as a WAV in the current directory. LLM text appears as
-it streams; complete sentences are spoken in order with a short pause between
-them. Use `--no-play` to save a WAV without playback. At the end, Sura prints
+it streams; completed paragraphs are spoken in order when paragraph mode is
+enabled. Ask the configured LLM to separate paragraphs with newlines so audio
+can start before the full answer is complete. Use `--no-play` to save a WAV
+without playback. At the end, Sura prints
 the saved path and audio duration. Native Qwen diagnostics are hidden during
 normal CLI use so they do not interleave with the streamed text.
 
@@ -378,7 +385,31 @@ excluded from source control pending separate release review. Run
 `python tools/emotion_voice_fixtures.py` to list available samples. Qwen Base
 reflects emotion from the reference recording; these samples do not imply
 instruction-based emotion control. A future GitHub release may offer the
-samples as a separate optional archive.
+samples as a separate optional archive. Extracted speaker/codec conditioning
+is cached privately in `~/.cache/sura/voice-references/` (or under
+`$XDG_CACHE_HOME`) so unchanged persona WAVs are not decoded and profiled on
+every launch. The cache is derived local voice data and should not be committed.
+
+On the first launch after adding a persona or clearing the cache, Sura hashes
+each configured WAV and, for each cache miss, decodes/resamples it, extracts
+the speaker and codec conditioning, then writes a `.spk`/`.rvq` pair with a
+hash-named basename and a private JSON sidecar for `--list-cache`. Later
+launches load those files and skip WAV decoding and voice extraction. The cache
+is keyed to the WAV content, model
+file metadata, and native runtime version, so changed references or models
+are reprocessed. To rebuild all cached profiles, run:
+
+```bash
+sura --clean-cache
+```
+
+This removes only Sura's `voice-references` cache directory. It does not remove
+downloaded Qwen models, personas, config, or other application caches. The next
+server or synthesis startup rebuilds entries for the configured persona WAVs.
+To prepare all configured persona WAVs in advance, run `sura --cache`; it loads
+the configured Qwen model and creates any missing profile pairs. Use
+`sura --list-cache` to print the cached persona, emotion, reference WAV, and
+cache key. Listing and cleaning do not load the Qwen model.
 
 ## Project scope
 

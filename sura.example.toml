@@ -38,6 +38,10 @@ cpu_stream_frames = 4
 # Approximate maximum text characters in one native synthesis call. Larger
 # values batch more sentences into each call; actual audio length varies.
 segment_max_chars = 180
+# Buffer until each newline, then synthesize that paragraph in its own native call.
+paragraph_based = true
+# Split paragraphs longer than this into safe native input segments.
+paragraph_max_chars = 1200
 # Save the generated WAV and exact spoken transcript for one-shot CLI commands.
 save_audio = true
 save_text = true

@@ -13,7 +13,8 @@ from dataclasses import dataclass, field as dataclass_field
 from typing import Any
 
 from .config import SUPPORTED_EMOTION_IDS
-from .speech import SAMPLE_RATE, QwenSpeech, WavWriter, pcm16_bytes, sentence_fragments
+from .speech import (SAMPLE_RATE, QwenSpeech, WavWriter, paragraph_fragments,
+                     pcm16_bytes, sentence_fragments)
 
 
 logger = logging.getLogger("sura")
@@ -53,9 +54,12 @@ class SpeechWebSocketServer:
     """One active CPU synthesis turn at a time, shared across connections."""
 
     def __init__(self, speech: QwenSpeech, segment_max_chars: int = 180,
-                 default_persona_id: str = "default", default_emotion_id: str = "neutral"):
+                 default_persona_id: str = "default", default_emotion_id: str = "neutral",
+                 paragraph_based: bool = False, paragraph_max_chars: int = 1200):
         self._speech = speech
         self._segment_max_chars = segment_max_chars
+        self._paragraph_based = paragraph_based
+        self._paragraph_max_chars = paragraph_max_chars
         self._default_persona_id = default_persona_id
         self._default_emotion_id = default_emotion_id
         self._engine_lock = threading.Lock()
@@ -254,7 +258,11 @@ class SpeechWebSocketServer:
             if turn.save_wav:
                 wav_writer = WavWriter()
             chunks = self._text_chunks(turn)
-            for sentence in sentence_fragments(chunks, max_chars=self._segment_max_chars):
+            if self._paragraph_based:
+                segments = paragraph_fragments(chunks, max_chars=self._paragraph_max_chars)
+            else:
+                segments = sentence_fragments(chunks, max_chars=self._segment_max_chars)
+            for sentence in segments:
                 if turn.cancellation.is_set():
                     return
                 frames = self._speech.stream(sentence, turn.cancellation,
@@ -418,13 +426,16 @@ class SpeechWebSocketServer:
 
 async def serve(host: str, port: int, speech: QwenSpeech, server_factory=None,
                 *, segment_max_chars: int = 180, default_persona_id: str = "default",
-                default_emotion_id: str = "neutral") -> None:
+                default_emotion_id: str = "neutral", paragraph_based: bool = False,
+                paragraph_max_chars: int = 1200) -> None:
     if server_factory is None:
         from websockets.asyncio.server import serve as server_factory
 
     service = SpeechWebSocketServer(speech, segment_max_chars=segment_max_chars,
                                     default_persona_id=default_persona_id,
-                                    default_emotion_id=default_emotion_id)
+                                    default_emotion_id=default_emotion_id,
+                                    paragraph_based=paragraph_based,
+                                    paragraph_max_chars=paragraph_max_chars)
     async with server_factory(
         service.handler,
         host,
@@ -468,6 +479,8 @@ def run_server(config, *, default_persona_id: str | None = None,
                           segment_max_chars=config.segment_max_chars,
                           default_persona_id=default_persona_id or config.default_persona_id,
                           default_emotion_id=(default_emotion_id if default_emotion_id is not None
-                                              else config.default_emotion_id)))
+                                              else config.default_emotion_id),
+                          paragraph_based=config.paragraph_based,
+                          paragraph_max_chars=config.paragraph_max_chars))
     finally:
         speech.close()
