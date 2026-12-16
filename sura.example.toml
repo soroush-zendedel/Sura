@@ -14,7 +14,7 @@ port = 3333
 talker_gguf = "/path/to/qwen-talker.gguf"
 # Required: path to the Qwen codec model in GGUF format.
 codec_gguf = "/path/to/qwen-codec.gguf"
-# Required: WAV recording used as the voice reference.
+# Required: WAV recording used as the current single voice reference.
 voice_reference_wav = "/path/to/your-reference-voice.wav"
 # Optional: exact words spoken in the reference recording.
 voice_reference_text = ""

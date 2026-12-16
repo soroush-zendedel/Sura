@@ -2,12 +2,6 @@
   "version": 1,
   "datasets": [
     {
-      "id": "ears_emotional_speaker11",
-      "directory": "ears_emotional_speaker11",
-      "layout": "one multi-sentence WAV per recorded emotion",
-      "redistribution_status": "review provenance and license before release"
-    },
-    {
       "id": "emotional_wavs",
       "directory": "emotional_wavs",
       "layout": "one WAV per emotion label",
